@@ -47,6 +47,13 @@ public struct JiraClient: Sendable {
         return values.compactMap { $0["key"] as? String }
     }
 
+    /// The account the token belongs to (display name), to confirm a connection works.
+    public func myself() async throws -> String {
+        let data = try await request("GET", "/rest/api/3/myself", body: nil)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.malformed }
+        return obj["displayName"] as? String ?? obj["emailAddress"] as? String ?? "your account"
+    }
+
     public func transitions(for key: String) async throws -> [JiraTransition] {
         let data = try await request("GET", "/rest/api/3/issue/\(key)/transitions", body: nil)
         return try Self.parseTransitions(data)

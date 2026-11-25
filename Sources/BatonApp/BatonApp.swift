@@ -1,5 +1,6 @@
 import AppKit
 import BatonCore
+import BatonUI
 import SwiftUI
 
 @main
@@ -10,11 +11,9 @@ struct BatonApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            PlanView(model: model)
+            PlanPopover(model: model)
         } label: {
-            let count = model.plan.now.count
-            Label(count > 0 ? "\(count)" : "", systemImage: count > 0 ? "flag.checkered" : "checkmark.circle")
-                .labelStyle(.titleAndIcon)
+            MenuBarLabel(attention: model.plan.attention(), loaded: model.lastRefresh != nil)
                 .task { model.start() }
         }
         .menuBarExtraStyle(.window)

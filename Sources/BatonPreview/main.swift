@@ -1,0 +1,169 @@
+import AppKit
+import BatonCore
+import BatonUI
+import SwiftUI
+
+// Renders the popover from sample data to PNGs, in light and dark.
+//   swift run BatonPreview <out-dir> [screen-height]
+// Debug tool only; not part of the app bundle.
+
+let args = CommandLine.arguments
+let outDir = URL(fileURLWithPath: args.count > 1 ? args[1] : FileManager.default.currentDirectoryPath)
+let app = NSApplication.shared
+app.setActivationPolicy(.prohibited)
+let screenHeight = args.count > 2 ? CGFloat(Double(args[2]) ?? 0) : PopoverMetrics.visibleScreenHeight
+try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+struct Scenario {
+    let name: String
+    let state: PlanState
+    var collapsed: [String] = []
+    /// Overrides the screen height (to force the list under or over the cap).
+    var screen: CGFloat? = nil
+    var selection: String? = nil
+}
+
+let now = SampleData.now
+func loaded(_ plan: Plan, ago: Double = 120) -> PlanState { PlanState(plan: plan, lastRefresh: now.addingTimeInterval(-ago), now: now) }
+/// Roomy enough that the medium plan fits; small enough that the long one hits the cap.
+let roomy: CGFloat = 1_400, small: CGFloat = 900
+
+let scenarios: [Scenario] = [
+    Scenario(name: "long", state: loaded(SampleData.long)),
+    Scenario(name: "medium", state: loaded(SampleData.medium), screen: roomy),
+    Scenario(name: "short", state: loaded(SampleData.short, ago: 40)),
+    // Collapse below the cap: the popover shrinks to its content.
+    Scenario(name: "below-cap-expanded", state: loaded(SampleData.medium), screen: roomy),
+    Scenario(name: "below-cap-collapsed", state: loaded(SampleData.medium), collapsed: ["later"], screen: roomy),
+    // Collapse above the cap: still more than fits (stays at the cap and scrolls), then less (shrinks).
+    Scenario(name: "above-cap-expanded", state: loaded(SampleData.long), screen: small),
+    Scenario(name: "above-cap-collapsed-one", state: loaded(SampleData.long), collapsed: ["now"], screen: small),
+    Scenario(name: "above-cap-collapsed-most", state: loaded(SampleData.long), collapsed: ["now", "later", "waiting"], screen: small),
+    Scenario(name: "keyboard-selection", state: loaded(SampleData.medium), screen: roomy,
+             selection: SampleData.medium.later.first.map(\.id)),
+    Scenario(name: "custom-statuses", state: {
+        var s = loaded(SampleData.plan(GitHubSnapshot(viewer: "me"), mine: SampleData.realStatusMix, linked: []))
+        s.jiraStatusesAreDefault = false
+        return s
+    }()),
+    Scenario(name: "empty", state: PlanState(lastRefresh: now.addingTimeInterval(-300), now: now)),
+    Scenario(name: "loading", state: PlanState(refreshing: true, now: now)),
+    Scenario(name: "errors", state: PlanState(
+        plan: SampleData.short, lastRefresh: now.addingTimeInterval(-900),
+        githubError: "The request timed out. Check your connection and try again.",
+        jiraConfigured: false, actionMessage: "Merging web#1412…", now: now)),
+    Scenario(name: "jira-error", state: PlanState(
+        plan: SampleData.short, lastRefresh: now.addingTimeInterval(-60),
+        jiraError: "Jira returned 401 Unauthorized. Your API token may have expired.",
+        actionMessage: "Couldn't merge web#1408: Base branch was modified.", now: now)),
+]
+
+func freshDefaults(_ scenario: Scenario) -> UserDefaults {
+    let defaults = UserDefaults(suiteName: "baton.preview")!
+    defaults.removePersistentDomain(forName: "baton.preview")
+    for id in scenario.collapsed { defaults.set(true, forKey: "section.collapsed.\(id)") }
+    return defaults
+}
+
+@MainActor
+func planView(_ s: Scenario) -> PlanView {
+    PlanView(state: s.state, actions: .inert, screenHeight: s.screen ?? screenHeight, selection: s.selection)
+}
+
+@MainActor
+func write(_ cg: CGImage, _ name: String) throws {
+    let url = outDir.appendingPathComponent(name)
+    try NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])!.write(to: url)
+    print("\(url.path)  \(cg.width / 2)x\(cg.height / 2)pt")
+}
+
+@MainActor
+func render(_ scenario: Scenario, dark: Bool) throws {
+    let defaults = freshDefaults(scenario)
+    app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    let view = planView(scenario)
+        .defaultAppStorage(defaults)
+        .environment(\.planViewStaticList, true)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.colorScheme, dark ? .dark : .light)
+    let renderer = ImageRenderer(content: view)
+    renderer.scale = 2
+    for _ in 0..<3 {
+        _ = renderer.nsImage
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+    guard let cg = renderer.cgImage else { throw NSError(domain: "render", code: 1) }
+    try write(cg, "baton-\(scenario.name)-\(dark ? "dark" : "light").png")
+}
+
+/// Real AppKit rendering (buttons, menus and the ScrollView included): host the view in an off-screen window.
+@MainActor
+func renderNative(_ scenario: Scenario, dark: Bool) throws {
+    let defaults = freshDefaults(scenario)
+    let host = NSHostingView(rootView: planView(scenario)
+        .defaultAppStorage(defaults)
+        .background(Color(nsColor: .windowBackgroundColor)))
+    let window = NSWindow(contentRect: NSRect(x: -5_000, y: -5_000, width: PopoverMetrics.width, height: 400),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    window.backgroundColor = .windowBackgroundColor
+    window.contentView = host
+    window.orderFrontRegardless()
+    for _ in 0..<6 {
+        host.layoutSubtreeIfNeeded()
+        window.setContentSize(host.fittingSize)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+    host.layoutSubtreeIfNeeded()
+    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw NSError(domain: "render", code: 2) }
+    host.cacheDisplay(in: host.bounds, to: rep)
+    window.orderOut(nil)
+    let url = outDir.appendingPathComponent("baton-\(scenario.name)-\(dark ? "dark" : "light")-native.png")
+    try rep.representation(using: .png, properties: [:])!.write(to: url)
+    print("\(url.path)  \(Int(host.bounds.width))x\(Int(host.bounds.height))pt  (screen \(Int(scenario.screen ?? screenHeight))pt, cap \(Int((scenario.screen ?? screenHeight) * PopoverMetrics.screenFraction))pt)")
+}
+
+/// The menu-bar item in each state, on a light and a dark bar.
+@MainActor
+func renderMenuBar() throws {
+    let overdue = SampleData.plan(GitHubSnapshot(viewer: "me"), mine: SampleData.realStatusMix, linked: [])
+    let states: [(String, Plan.Attention, Bool)] = [
+        ("loading", Plan.Attention(count: 0, tone: .calm), false),
+        ("clear", Plan.Attention(count: 0, tone: .calm), true),
+        ("calm", Plan.Attention(count: 3, tone: .calm), true),
+        ("ready", Plan.Attention(count: 2, tone: .ready), true),
+        ("overdue", overdue.attention(now: now), true),
+    ]
+    for dark in [false, true] {
+        app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let strip = HStack(spacing: 24) {
+            ForEach(states, id: \.0) { name, attention, loaded in
+                VStack(spacing: 6) {
+                    MenuBarLabel(attention: attention, loaded: loaded).font(.system(size: 13))
+                    Text(name).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.colorScheme, dark ? .dark : .light)
+        let renderer = ImageRenderer(content: strip)
+        renderer.scale = 2
+        guard let cg = renderer.cgImage else { throw NSError(domain: "render", code: 3) }
+        try write(cg, "baton-menubar-\(dark ? "dark" : "light").png")
+    }
+}
+
+MainActor.assumeIsolated {
+    print("visible screen height: \(screenHeight)pt, popover cap ≈ \(Int(screenHeight * PopoverMetrics.screenFraction))pt")
+    for s in scenarios {
+        for dark in [false, true] {
+            do {
+                try render(s, dark: dark)
+                try renderNative(s, dark: dark)
+            } catch { print("failed \(s.name): \(error)") }
+        }
+    }
+    do { try renderMenuBar() } catch { print("failed menu bar: \(error)") }
+    UserDefaults(suiteName: "baton.preview")?.removePersistentDomain(forName: "baton.preview")
+}

@@ -121,7 +121,7 @@ struct PlannerTests {
     }
 
     @Test func summaryLine() throws {
-        #expect(try plan().summary == "4 to do now · 3 for later today · 2 tickets to move · 1 waiting on others")
+        #expect(try plan().summary == "4 to do now · 3 of your tickets · 2 tickets to move · 1 waiting on others")
         #expect(Plan().summary == "Nothing needs you right now.")
     }
 

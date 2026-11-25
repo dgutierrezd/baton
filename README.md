@@ -7,9 +7,13 @@ A macOS menu-bar partner for your workday. It links GitHub and Jira and tells yo
 | Section | What's in it |
 |---|---|
 | **Do now** | Your PRs **ready to merge** (approved, all checks passed, no conflicts) with a one-click **Merge…**. Your PRs with failing checks, conflicts or changes requested. PRs **waiting on your review**, oldest first, plus re-reviews when new commits land after your review. |
-| **Later today** | Your Jira issues: in-progress first, then the top 5 to-dos by priority and due date. |
+| **My tickets** | Your Jira issues in **In Progress** and **To Do** (every status in Jira's To Do category, plus "In Progress") — review/QA statuses are left out. In progress first, then the top 5 to-dos by priority and due date, each with its status chip. Pick other statuses in **Settings → Jira statuses to show**. |
 | **Done — move it** | Tickets that are behind the code: a PR merged but the ticket isn't Done, or you opened a PR but the ticket is still To Do. **Move…** shows the ticket's real transitions and pre-selects the right one. |
 | **Waiting on others** | Your PRs pending review, with how long they've waited. |
+
+**Up next** at the top is the single next best action ("Merge web#1412", "Review ana's PR · waiting 2d") with its button. The menu-bar icon shows how many things need you; it turns green when a PR is ready to merge and orange when a review has waited over two days or a ticket is past due.
+
+Keyboard: **↑/↓** select, **⏎** opens, **⌘⏎** runs the primary action (Merge still asks to confirm; a ticket move always needs a menu choice), **Esc** clears the selection, **⌘R** refreshes.
 
 PRs are linked to tickets by the Jira key (`QL-2043`) in the PR title, description or branch. Only your real Jira project keys count, so `UTF-8` isn't a ticket.
 
@@ -25,6 +29,12 @@ Then in **Settings…**:
 - **Jira** needs your site, email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens).
 
 Tokens are stored in the macOS Keychain. Baton talks only to GitHub and Jira, directly from your Mac.
+
+## Preview the popover
+```bash
+swift run BatonPreview /tmp/baton-preview   # PNGs of every state, light + dark, from fake sample data
+```
+`*-native.png` uses real AppKit controls; the others use `ImageRenderer` (buttons show as placeholders).
 
 ## Read-only live check
 ```bash

@@ -67,7 +67,7 @@ public struct PlanItem: Identifiable, Sendable, Equatable {
 public struct Plan: Sendable, Equatable {
     /// Others are blocked on you, or you can ship now.
     public var now: [PlanItem] = []
-    /// Your own work for the rest of the day.
+    /// "My tickets": your Jira issues in the statuses you chose (default To Do + In Progress), in progress first.
     public var later: [PlanItem] = []
     /// Tickets whose status is behind the code (PR merged → ticket not Done, etc.).
     public var move: [PlanItem] = []
@@ -82,10 +82,37 @@ public struct Plan: Sendable, Equatable {
     public var summary: String {
         var parts: [String] = []
         if !now.isEmpty { parts.append("\(now.count) to do now") }
-        if !later.isEmpty { parts.append("\(later.count) for later today") }
+        if !later.isEmpty { parts.append("\(later.count) of your tickets") }
         if !move.isEmpty { parts.append("\(move.count) ticket\(move.count == 1 ? "" : "s") to move") }
         if !waiting.isEmpty { parts.append("\(waiting.count) waiting on others") }
         return parts.isEmpty ? "Nothing needs you right now." : parts.joined(separator: " · ")
+    }
+
+    /// The single next best thing to do: ship or unblock first, then fix a ticket, then your own work.
+    public var next: PlanItem? { now.first ?? move.first ?? later.first }
+
+    /// A review request older than this turns the menu-bar icon orange.
+    public static let staleReviewAfter: TimeInterval = 2 * 86_400
+
+    /// What the menu-bar icon shows.
+    public struct Attention: Sendable, Equatable {
+        public enum Tone: Sendable, Equatable { case calm, ready, overdue }
+        /// Things that need you now (merges, fixes, reviews).
+        public let count: Int
+        public let tone: Tone
+        public init(count: Int, tone: Tone) { self.count = count; self.tone = tone }
+    }
+
+    /// Colour only when something can ship (ready) or has gone stale (overdue): a review waiting over two
+    /// days, or one of your tickets past its due date. Overdue wins.
+    public func attention(now date: Date = Date(), calendar: Calendar = .current) -> Attention {
+        let startOfToday = calendar.startOfDay(for: date)
+        let staleReview = self.now.contains {
+            ($0.kind == .review || $0.kind == .reReview) && date.timeIntervalSince($0.since) > Self.staleReviewAfter
+        }
+        let pastDue = later.contains { ($0.issue?.due).map { $0 < startOfToday } ?? false }
+        let tone: Attention.Tone = staleReview || pastDue ? .overdue : self.now.contains { $0.kind == .merge } ? .ready : .calm
+        return Attention(count: self.now.count, tone: tone)
     }
 }
 
@@ -94,7 +121,8 @@ public enum Planner {
     public static let todoLimit = 5
 
     public static func build(github: GitHubSnapshot, myIssues: [JiraIssue], linkedIssues: [String: JiraIssue],
-                             projects: Set<String> = [], now: Date = Date()) -> Plan {
+                             projects: Set<String> = [], jiraStatuses: JiraStatusFilter = .default,
+                             now: Date = Date()) -> Plan {
         var plan = Plan()
         func issue(for pr: PullRequest) -> JiraIssue? {
             JiraKeys.find(in: pr, projects: projects).lazy.compactMap { key in
@@ -122,9 +150,10 @@ public enum Planner {
         }
         plan.waiting.sort { $0.since < $1.since }
 
-        // Later today: your Jira work, in-progress first, then the top to-dos.
+        // My tickets: your Jira work in the chosen statuses, in-progress first, then the top to-dos.
+        // (Only this list is filtered; "move" below still sees every linked ticket.)
         let shippingKeys = Set(plan.now.compactMap { $0.issue?.key } + plan.waiting.compactMap { $0.issue?.key })
-        let open = myIssues.filter { $0.category != .done && !shippingKeys.contains($0.key) }
+        let open = myIssues.filter { $0.category != .done && !shippingKeys.contains($0.key) && jiraStatuses.includes($0) }
         let inProgress = open.filter { $0.category == .inProgress }.sorted(by: rank)
         let todo = open.filter { $0.category == .todo }.sorted(by: rank).prefix(todoLimit)
         plan.later = (inProgress + todo).map { PlanItem(kind: .work, pr: nil, issue: $0, since: $0.updated ?? now) }
