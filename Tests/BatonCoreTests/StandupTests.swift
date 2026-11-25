@@ -81,34 +81,60 @@ struct StandupBuildTests {
         return Standup.build(github: gh, plan: plan, moved: moved, projects: ["QL"], now: monday, calendar: utc)
     }
 
-    @Test func writesYesterdayTodayAndBlocked() {
+    @Test func paragraphReadsNaturally() {
         let moved = [issue("QL-2043", "Continue records request", "Done", .done)]
-        #expect(mondayStandup(moved: moved).text == """
-        Friday:
-        • Merged platform#674 — continue records request when the center is already in the Journey (QL-2043)
-        • Reviewed lee's platform#671 — add Share to the card header
-        • Moved QL-2043 → Done — Continue records request
+        #expect(mondayStandup(moved: moved).text(.paragraph) == """
+        On Friday I merged a fix to continue records request when the center is already in the Journey (platform#674, QL-2043), \
+        reviewed lee's PR to add Share to the card header (platform#671), and moved Continue records request (QL-2043) to Done.
 
-        Today:
-        • Merge platform#690 — export CSV (QL-3000)
-        • Review ana's platform#680 — share card
-        • QL-3300 — Settings page: notification preferences
+        Today I'm working on Settings page: notification preferences (QL-3300). \
+        I'll also merge a feature to export CSV (platform#690, QL-3000) and review ana's PR to share card (platform#680).
 
-        Blocked / waiting:
-        • platform#691 — retry uploads · checks failing
-        • platform#692 — bump deps · waiting on review 2d
+        Blockers: my fix to retry uploads (platform#691) has failing checks and \
+        my chore to bump deps (platform#692) has been waiting 2 days for a review.
         """)
     }
 
-    @Test func emptySectionsAreLeftOut() {
+    @Test func listReadsNaturally() {
+        let moved = [issue("QL-2043", "Continue records request", "Done", .done)]
+        #expect(mondayStandup(moved: moved).text(.list) == """
+        Friday
+        • Merged a fix to continue records request when the center is already in the Journey (platform#674, QL-2043)
+        • Reviewed lee's PR to add Share to the card header (platform#671)
+        • Moved Continue records request (QL-2043) to Done
+
+        Today
+        • Working on Settings page: notification preferences (QL-3300)
+        • Merging a feature to export CSV (platform#690, QL-3000)
+        • Reviewing ana's PR to share card (platform#680)
+
+        Blockers
+        • My fix to retry uploads (platform#691) has failing checks
+        • My chore to bump deps (platform#692) has been waiting 2 days for a review
+        """)
+    }
+
+    @Test func alwaysSaysWhenThereAreNoBlockers() {
         let gh = GitHubSnapshot(viewer: "me", mergedRecently: [pr(1, "feat: thing", merged: day("2026-11-23", hour: 10))])
         let s = Standup.build(github: gh, plan: Planner.build(github: gh, myIssues: [], linkedIssues: [:], now: tuesday),
                               now: tuesday, calendar: utc)
-        #expect(s.sections.map(\.title) == ["Yesterday"])
-        #expect(s.text == "Yesterday:\n• Merged platform#1 — thing")
+        #expect(s.text(.paragraph) == "Yesterday I merged a feature to thing (platform#1).\n\nNo blockers right now.")
+        #expect(s.text(.list) == "Yesterday\n• Merged a feature to thing (platform#1)\n\nBlockers\n• None right now")
         let empty = Standup.build(github: GitHubSnapshot(viewer: "me"), plan: Plan(), now: tuesday, calendar: utc)
-        #expect(empty.sections.isEmpty)
         #expect(empty.text == Standup.nothing)
+    }
+
+    @Test func joinsListsLikeAPerson() {
+        #expect(Standup.join(["a"]) == "a")
+        #expect(Standup.join(["a", "b"]) == "a and b")
+        #expect(Standup.join(["a", "b", "c"]) == "a, b and c")
+        #expect(Standup.join(["a", "b", "c", "d", "e", "f"]) == "a, b, c and 3 more")
+    }
+
+    @Test func keepsAcronymsWhenLowercasing() {
+        #expect("Add Share".lowercasedFirst == "add Share")
+        #expect("CSV export".lowercasedFirst == "CSV export")
+        #expect("iOS fix".lowercasedFirst == "iOS fix")
     }
 
     @Test func cleansConventionalPrefixesAndKeysFromTitles() {

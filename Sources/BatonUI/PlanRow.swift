@@ -96,6 +96,8 @@ struct PlanRow: View {
                     Button("Start…") { actions.prepareStart(issue) }
                         .controlSize(.small)
                         .help("Create a branch for \(issue.key) and move it to In Progress (you confirm first)")
+                } else if issue.category == .inProgress {
+                    FinishButton(issue: issue, actions: actions)
                 } else {
                     StatusChip(issue: issue)
                 }
@@ -309,5 +311,24 @@ struct MoveMenu: View {
         .help("Move \(issue.key) to a new status")
         .accessibilityLabel("Move \(issue.key)")
         .onAppear { actions.loadTransitions(issue) }
+    }
+}
+
+/// "Finish" on an In Progress ticket: confirm, then move it to In Review.
+struct FinishButton: View {
+    let issue: JiraIssue
+    let actions: PlanActions
+    @State private var confirming = false
+
+    var body: some View {
+        Button("Finish") { confirming = true }
+            .controlSize(.small)
+            .help("Move \(issue.key) to In Review")
+            .confirmationDialog("Move \(issue.key) to In Review?", isPresented: $confirming) {
+                Button("Move to In Review") { actions.finish(issue) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(issue.summary)
+            }
     }
 }

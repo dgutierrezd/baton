@@ -204,8 +204,11 @@ final class BatonModel {
         let filter = Pref.jiraStatusFilter
         jiraStatusesAreDefault = filter.isDefault
         guard let f = lastFetch else { return }
-        plan = Planner.build(github: f.github, myIssues: f.mine, linkedIssues: f.linked, projects: projectKeys,
-                             jiraStatuses: filter, slack: SlackRadar.visible(slackItems, hidden: slackHidden, now: Date()))
+        var built = Planner.build(github: f.github, myIssues: f.mine, linkedIssues: f.linked, projects: projectKeys,
+                                  jiraStatuses: filter, slack: SlackRadar.visible(slackItems, hidden: slackHidden, now: Date()))
+        // Jira in the popover is only To Do + In Progress: no "Done — move it" section.
+        built.move = []
+        plan = built
     }
 
     // MARK: - Slack (read-only)
@@ -378,20 +381,29 @@ final class BatonModel {
         standupDraft = StandupDraft(text: nil, heading: label == "Yesterday" ? "Since yesterday" : "Since \(label)",
                                     slackChannel: slack != nil ? Pref.slackStandupChannelValue.map(SlackClient.channelParameter) : nil)
         Task {
-            let text = await standupText()
-            if standupDraft != nil { standupDraft?.text = text }
+            let standup = await buildStandup()
+            if standupDraft != nil {
+                standupDraft?.listText = standup?.text(.list) ?? Standup.nothing
+                standupDraft?.text = standup?.text(.paragraph) ?? Standup.nothing
+            }
         }
     }
 
-    /// Builds the standup from the last fetch plus the tickets you moved (one Jira search, if connected).
+    /// The standup text in the style chosen in the Standup sheet (for the notification's Copy action).
     func standupText() async -> String {
-        guard let f = lastFetch else { return Standup.nothing }
+        let style = Standup.Style(rawValue: Pref.defaults.string(forKey: "standupStyle") ?? "") ?? .paragraph
+        return await buildStandup()?.text(style) ?? Standup.nothing
+    }
+
+    /// Builds the standup from the last fetch plus the tickets you moved (one Jira search, if connected).
+    func buildStandup() async -> Standup? {
+        guard let f = lastFetch else { return nil }
         let now = Date()
         var moved: [JiraIssue] = []
         if let jira {
             moved = (try? await jira.search(Standup.movedJQL(since: Standup.previousWorkdayStart(before: now)), max: 30)) ?? []
         }
-        return Standup.build(github: f.github, plan: plan, moved: moved, projects: projectKeys, now: now).text
+        return Standup.build(github: f.github, plan: plan, moved: moved, projects: projectKeys, now: now)
     }
 
     func copyStandup(_ text: String) {
@@ -477,6 +489,24 @@ final class BatonModel {
                 await refresh()
             } catch {
                 actionMessage = "Couldn't move \(issue.key): \(error)"
+            }
+        }
+    }
+
+    /// "Finish": fetches the ticket's real transitions and moves it to In Review (confirmed in the row).
+    func finish(_ issue: JiraIssue) {
+        guard let jira else { actionMessage = "Connect Jira in Settings first."; return }
+        actionMessage = "Finishing \(issue.key)…"
+        Task {
+            do {
+                let available = try await jira.transitions(for: issue.key)
+                guard let target = StartWork.reviewTransition(available) else {
+                    actionMessage = "\(issue.key) has no In Review transition (available: \(available.map(\.toStatus).joined(separator: ", ")))."
+                    return
+                }
+                move(issue, with: target)
+            } catch {
+                actionMessage = "Couldn't finish \(issue.key): \(error)"
             }
         }
     }

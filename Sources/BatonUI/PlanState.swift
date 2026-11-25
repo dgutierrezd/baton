@@ -69,6 +69,8 @@ public struct PlanActions {
     public var openSlack: (SlackItem) -> Void
     public var snoozeSlack: (SlackItem) -> Void
     public var markSlackHandled: (SlackItem) -> Void
+    /// Moves an In Progress ticket to In Review (after the row's confirmation).
+    public var finish: (JiraIssue) -> Void
 
     public init(refresh: @escaping () -> Void, merge: @escaping (PullRequest) -> Void,
                 loadTransitions: @escaping (JiraIssue) -> Void, move: @escaping (JiraIssue, JiraTransition) -> Void,
@@ -78,12 +80,14 @@ public struct PlanActions {
                 openStandup: @escaping () -> Void = {}, copyStandup: @escaping (String) -> Void = { _ in },
                 postStandup: @escaping (String) -> Void = { _ in }, closePanel: @escaping () -> Void = {},
                 openSlack: @escaping (SlackItem) -> Void = { _ in }, snoozeSlack: @escaping (SlackItem) -> Void = { _ in },
-                markSlackHandled: @escaping (SlackItem) -> Void = { _ in }) {
+                markSlackHandled: @escaping (SlackItem) -> Void = { _ in },
+                finish: @escaping (JiraIssue) -> Void = { _ in }) {
         self.refresh = refresh; self.merge = merge; self.loadTransitions = loadTransitions; self.move = move
         self.open = open; self.clearMessage = clearMessage; self.openSettings = openSettings; self.quit = quit
         self.prepareStart = prepareStart; self.startWork = startWork; self.openStandup = openStandup
         self.copyStandup = copyStandup; self.postStandup = postStandup; self.closePanel = closePanel
         self.openSlack = openSlack; self.snoozeSlack = snoozeSlack; self.markSlackHandled = markSlackHandled
+        self.finish = finish
     }
 
     /// Does nothing; for previews.

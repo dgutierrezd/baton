@@ -129,3 +129,24 @@ struct GitHubRESTTests {
         }
     }
 }
+
+struct FinishTransitionTests {
+    private func t(_ id: String, _ name: String, _ to: String, _ cat: JiraIssue.Category) -> JiraTransition {
+        JiraTransition(id: id, name: name, toStatus: to, toCategory: cat)
+    }
+
+    @Test func prefersExactInReview() {
+        let list = [t("1", "Ready for review", "Ready for Dev Review", .todo), t("2", "Send to review", "In Review", .inProgress),
+                    t("3", "Done", "Done", .done)]
+        #expect(StartWork.reviewTransition(list)?.id == "2")
+    }
+
+    @Test func caseInsensitiveAndFallsBackToReviewLikeStatus() {
+        #expect(StartWork.reviewTransition([t("1", "x", "IN REVIEW", .inProgress)])?.id == "1")
+        #expect(StartWork.reviewTransition([t("1", "Back", "To Do", .todo), t("2", "Code review", "Code Review", .inProgress)])?.id == "2")
+    }
+
+    @Test func neverPicksDoneOrUnrelated() {
+        #expect(StartWork.reviewTransition([t("1", "Reviewed & done", "Done", .done), t("2", "Block", "Blocked", .inProgress)]) == nil)
+    }
+}

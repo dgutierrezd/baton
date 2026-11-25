@@ -35,7 +35,8 @@ struct PlanPopover: View {
                 closePanel: { model.closePanel() },
                 openSlack: { model.openSlack($0) },
                 snoozeSlack: { model.snoozeSlack($0) },
-                markSlackHandled: { model.markSlackHandled($0) }
+                markSlackHandled: { model.markSlackHandled($0) },
+                finish: { model.finish($0) }
             )
         )
         .background(TopAnchor())

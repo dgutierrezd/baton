@@ -111,17 +111,32 @@ struct StandupPanel: View {
     let actions: PlanActions
     @State private var text: String
     @State private var confirmingPost = false
+    @AppStorage("standupStyle") private var styleRaw = Standup.Style.paragraph.rawValue
     @Environment(\.planViewStaticList) private var staticList
+
+    private var style: Standup.Style { Standup.Style(rawValue: styleRaw) ?? .paragraph }
 
     init(draft: StandupDraft, actions: PlanActions) {
         self.draft = draft
         self.actions = actions
-        _text = State(initialValue: draft.text ?? "")
+        let saved = Standup.Style(rawValue: UserDefaults.standard.string(forKey: "standupStyle") ?? "") ?? .paragraph
+        _text = State(initialValue: draft.text(saved) ?? "")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PanelTitle(symbol: "text.bubble.fill", tint: .teal, title: "Standup", subtitle: draft.heading)
+            HStack(alignment: .top) {
+                PanelTitle(symbol: "text.bubble.fill", tint: .teal, title: "Standup", subtitle: draft.heading)
+                Spacer()
+                Picker("Style", selection: $styleRaw) {
+                    Text("Paragraph").tag(Standup.Style.paragraph.rawValue)
+                    Text("List").tag(Standup.Style.list.rawValue)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .help("Write it as a paragraph or as a list (replaces your edits)")
+            }
 
             Group {
                 if draft.text == nil {
@@ -166,6 +181,8 @@ struct StandupPanel: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: styleRaw) { text = draft.text(style) ?? text }
+        .onChange(of: draft.text) { text = draft.text(style) ?? "" }
         .confirmationDialog("Post your standup to \(draft.slackChannel ?? "Slack")?", isPresented: $confirmingPost) {
             Button("Post") { actions.postStandup(text) }
             Button("Cancel", role: .cancel) {}

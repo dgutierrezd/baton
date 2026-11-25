@@ -90,6 +90,15 @@ public enum StartWork {
         }
     }
 
+    /// "Finish": the transition into a status named "In Review"; otherwise the first non-Done
+    /// transition whose name or target mentions review (e.g. "Code Review", "Ready for Review").
+    public static func reviewTransition(_ transitions: [JiraTransition]) -> JiraTransition? {
+        if let exact = transitions.first(where: { normalize($0.toStatus) == "in review" }) { return exact }
+        return transitions.first { t in
+            t.toCategory != .done && [t.name, t.toStatus].contains { normalize($0).contains("review") }
+        }
+    }
+
     /// Already "In Progress": starting only creates the branch.
     public static func offersMove(_ issue: JiraIssue) -> Bool {
         normalize(issue.status) != JiraStatusFilter.inProgressName
