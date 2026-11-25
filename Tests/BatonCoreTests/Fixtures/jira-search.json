@@ -1,0 +1,8 @@
+{"issues":[
+ {"key":"QL-2036","fields":{"summary":"Dates show UTC day","status":{"name":"In Review","statusCategory":{"key":"indeterminate"}},"priority":{"name":"High"},"issuetype":{"name":"Bug"},"updated":"2026-11-24T17:02:11.123-0500","duedate":null}},
+ {"key":"QL-3100","fields":{"summary":"Share the Quilt card","status":{"name":"In Progress","statusCategory":{"key":"indeterminate"}},"priority":{"name":"Medium"},"issuetype":{"name":"Story"},"updated":"2026-11-24T10:00:00.000-0500","duedate":null}},
+ {"key":"QL-3200","fields":{"summary":"Resend invite","status":{"name":"To Do","statusCategory":{"key":"new"}},"priority":{"name":"Medium"},"issuetype":{"name":"Story"},"updated":"2026-11-22T10:00:00.000-0500","duedate":null}},
+ {"key":"QL-3300","fields":{"summary":"Audit log export","status":{"name":"In Progress","statusCategory":{"key":"indeterminate"}},"priority":{"name":"Low"},"issuetype":{"name":"Task"},"updated":"2026-11-25T10:00:00.000-0500","duedate":null}},
+ {"key":"QL-3400","fields":{"summary":"Fix login copy","status":{"name":"To Do","statusCategory":{"key":"new"}},"priority":{"name":"Highest"},"issuetype":{"name":"Bug"},"updated":"2026-11-20T10:00:00.000-0500","duedate":"2026-11-26"}},
+ {"key":"QL-3500","fields":{"summary":"Spike: caching","status":{"name":"To Do","statusCategory":{"key":"new"}},"priority":{"name":"Low"},"issuetype":{"name":"Task"},"updated":"2026-11-25T10:00:00.000-0500","duedate":null}}
+]}

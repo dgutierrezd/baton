@@ -1,0 +1,5 @@
+{"transitions":[
+ {"id":"11","name":"Back to progress","to":{"name":"In Progress","statusCategory":{"key":"indeterminate"}}},
+ {"id":"31","name":"Ready for QA","to":{"name":"QA","statusCategory":{"key":"indeterminate"}}},
+ {"id":"41","name":"Done","to":{"name":"Done","statusCategory":{"key":"done"}}}
+]}
