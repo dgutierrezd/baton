@@ -119,10 +119,13 @@ public struct StartWorkDraft: Sendable, Equatable {
     public var baseError: String?
     /// Show "Move to In Progress" (Jira is connected and the ticket isn't already In Progress).
     public var offerMove: Bool
+    /// On-device ticket check (missing acceptance criteria, repro steps, design link), when it's on.
+    public var check: TicketCheckState?
 
-    public init(issue: JiraIssue, branch: String, repo: String, base: String? = nil, baseError: String? = nil, offerMove: Bool) {
+    public init(issue: JiraIssue, branch: String, repo: String, base: String? = nil, baseError: String? = nil, offerMove: Bool,
+                check: TicketCheckState? = nil) {
         self.issue = issue; self.branch = branch; self.repo = repo; self.base = base; self.baseError = baseError
-        self.offerMove = offerMove
+        self.offerMove = offerMove; self.check = check
     }
 }
 

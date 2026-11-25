@@ -34,20 +34,28 @@ public enum Keychain {
 
 /// Reuses the GitHub CLI login (`gh auth token`) so there's no token to paste.
 public enum GitHubCLI {
+    static let candidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
+    public static var path: String? { candidates.first(where: FileManager.default.isExecutableFile) }
+
     public static func token() -> String? {
-        let candidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
-        guard let gh = candidates.first(where: FileManager.default.isExecutableFile) else { return nil }
+        guard let out = run(["auth", "token"]), out.status == 0 else { return nil }
+        let token = String(decoding: out.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? nil : token
+    }
+
+    /// Runs `gh` with `arguments` (blocking; call off the main thread) and returns its exit status and stdout.
+    /// Nil when gh isn't installed or can't start.
+    public static func run(_ arguments: [String]) -> (status: Int32, stdout: Data)? {
+        guard let gh = path else { return nil }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: gh)
-        p.arguments = ["auth", "token"]
+        p.arguments = arguments
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        guard p.terminationStatus == 0 else { return nil }
-        let token = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return token.isEmpty ? nil : token
+        return (p.terminationStatus, data)
     }
 }

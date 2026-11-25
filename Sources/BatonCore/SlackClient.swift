@@ -58,6 +58,12 @@ public struct SlackClient: Sendable {
                                                                  "sort": "timestamp", "sort_dir": "desc", "count": "\(count)"]))
     }
 
+    /// Recent messages matching `query` (e.g. a ticket key), newest first.
+    public func searchMessages(_ query: String, count: Int = 20) async throws -> [SlackMatch] {
+        try Self.parseSearch(try await call("search.messages", ["query": query, "sort": "timestamp", "sort_dir": "desc",
+                                                                 "count": "\(count)"]))
+    }
+
     public func userName(_ id: String) async throws -> String {
         try Self.parseUserName(try await call("users.info", ["user": id]))
     }
@@ -68,14 +74,33 @@ public struct SlackClient: Sendable {
         return url
     }
 
-    /// Posts as you. Only called after an explicit confirmation in the UI.
-    public func postMessage(channel: String, text: String) async throws {
+    /// Posts as you (in a thread when `threadTs` is set). Only called after an explicit confirmation in the UI.
+    public func postMessage(channel: String, text: String, threadTs: String? = nil) async throws {
         var req = URLRequest(url: Self.base.appendingPathComponent("chat.postMessage"), timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["channel": Self.channelParameter(channel), "text": text])
+        req.httpBody = try JSONSerialization.data(withJSONObject: Self.postBody(channel: channel, text: text, threadTs: threadTs))
         _ = try Self.check(try await send(req))
+    }
+
+    /// The token's scopes, from the `x-oauth-scopes` header Slack returns on auth.test (read-only).
+    public func grantedScopes() async throws -> Set<String> {
+        var req = URLRequest(url: Self.base.appendingPathComponent("auth.test"), timeoutInterval: 30)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: req)
+        _ = try Self.check(data)
+        return Self.parseScopes((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-oauth-scopes"))
+    }
+
+    public static func parseScopes(_ header: String?) -> Set<String> {
+        Set((header ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+    }
+
+    static func postBody(channel: String, text: String, threadTs: String?) -> [String: String] {
+        var body = ["channel": channelParameter(channel), "text": text]
+        if let threadTs { body["thread_ts"] = threadTs }
+        return body
     }
 
     func call(_ method: String, _ params: [String: String] = [:]) async throws -> Data {
@@ -172,7 +197,8 @@ public struct SlackClient: Sendable {
             let threadTs = permalink.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems }?
                 .first { $0.name == "thread_ts" }?.value
             return SlackMatch(channelId: id, place: place, ts: ts, threadTs: threadTs == ts ? nil : threadTs,
-                              user: m["user"] as? String, text: m["text"] as? String ?? "", permalink: permalink)
+                              user: m["user"] as? String, text: m["text"] as? String ?? "", permalink: permalink,
+                              userName: m["username"] as? String)
         }
     }
 

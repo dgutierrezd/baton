@@ -21,6 +21,13 @@ public enum JiraKeys {
         return seen
     }
 
+    static let exact = try! NSRegularExpression(pattern: #"^[A-Z][A-Z0-9]{1,9}-\d{1,7}$"#)
+
+    /// "QL-2043" and nothing else (safe for URL paths and file names).
+    public static func isKey(_ s: String) -> Bool {
+        exact.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
+    }
+
     /// Branches use lowercase (dgutierrez/ql-2043-fix); upper-case them before matching.
     public static func find(in pr: PullRequest, projects: Set<String> = []) -> [String] {
         find(in: [pr.title, pr.body, pr.branch.uppercased()], projects: projects)

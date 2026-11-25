@@ -1,8 +1,10 @@
 import BatonCore
+import BatonUI
 import SwiftUI
 
 struct SettingsView: View {
     let model: BatonModel
+    let ask: AskPanelController
     @AppStorage(Pref.githubSource) private var githubSource = "cli"
     @AppStorage(Pref.orgs) private var orgs = "quilthealth"
     @AppStorage(Pref.jiraSite) private var jiraSite = Pref.defaultJiraSite
@@ -13,6 +15,16 @@ struct SettingsView: View {
     @AppStorage(Pref.slackThresholdHours) private var slackHours = Pref.defaultSlackThresholdHours
     @AppStorage(Pref.slackLookbackDays) private var slackDays = Pref.defaultSlackLookbackDays
     @AppStorage(Pref.slackStandupChannel) private var slackChannel = ""
+    @AppStorage(Pref.openTaskAfterStart) private var openTaskAfterStart = Pref.defaultOpenTaskAfterStart
+    @AppStorage(Pref.taskHotKey) private var taskHotKey = Pref.defaultTaskHotKey
+    @AppStorage(Pref.aiReply) private var aiReply = Pref.defaultAIFeature
+    @AppStorage(Pref.aiNudge) private var aiNudge = Pref.defaultAIFeature
+    @AppStorage(Pref.aiAsk) private var aiAsk = Pref.defaultAIFeature
+    @AppStorage(Pref.aiPolish) private var aiPolish = Pref.defaultAIFeature
+    @AppStorage(Pref.aiWhy) private var aiWhy = Pref.defaultAIFeature
+    @AppStorage(Pref.aiTicketCheck) private var aiTicketCheck = Pref.defaultAIFeature
+    @AppStorage(Pref.aiVoice) private var aiVoice = Pref.defaultAIFeature
+    @AppStorage(Pref.askHotKey) private var askHotKey = Pref.defaultAskHotKey.rawValue
     @State private var githubToken = ""
     @State private var jiraToken = ""
     @State private var slackToken = ""
@@ -98,9 +110,34 @@ struct SettingsView: View {
                 Text("Shows DMs and @-mentions you haven't answered. Read-only: Baton never sends, reacts or marks anything read. Posting a standup always asks first.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("Open the task window after Start", isOn: $openTaskAfterStart)
+                Toggle("⌃⌥B opens your current task from anywhere", isOn: $taskHotKey)
+                    .onChange(of: taskHotKey) { model.task?.applyHotKeyPreference() }
+                if taskHotKey, let error = model.task?.hotKeyError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .font(.callout)
+                }
+            } header: {
+                Text("Task window")
+            } footer: {
+                Text("Click a ticket in the popover (or select it and press ⌘O) to open it with its description, PRs and Slack conversations. Checklist ticks and notes stay on this Mac.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            AISettingsSection(availability: model.ai?.availability ?? .needsNewerMacOS,
+                              hotKeys: AskHotKey.allCases.map { key in .init(id: key.rawValue, label: key.note.map { "\(key.label)  (\($0))" } ?? key.label) },
+                              hotKeyError: ask.hotKeyError,
+                              reply: $aiReply, nudge: $aiNudge, ask: $aiAsk, polish: $aiPolish, why: $aiWhy,
+                              ticketCheck: $aiTicketCheck, voice: $aiVoice, hotKey: $askHotKey,
+                              applyHotKey: { ask.applyHotKeyPreference() },
+                              openSystemSettings: {
+                                  NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension")!)
+                              })
             Section("Morning brief") {
                 Stepper("Notify me after \(morningHour):00", value: $morningHour, in: 5...12)
             }
+            FlowSettingsSection()
             Section {
                 HStack(spacing: 10) {
                     Button(action: save) {

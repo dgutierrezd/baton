@@ -10,35 +10,31 @@ struct PlanPopover: View {
 
     var body: some View {
         PlanView(
-            state: PlanState(plan: model.plan, lastRefresh: model.lastRefresh, refreshing: model.refreshing,
-                             githubError: model.githubError, jiraError: model.jiraError,
-                             jiraConfigured: model.jiraConfigured, actionMessage: model.actionMessage,
-                             transitions: model.transitions, jiraStatusesAreDefault: model.jiraStatusesAreDefault,
-                             slackError: model.slackError, startWork: model.startDraft, standup: model.standupDraft),
-            actions: PlanActions(
-                refresh: { Task { await model.refresh() } },
-                merge: { model.merge($0) },
-                loadTransitions: { model.loadTransitions($0) },
-                move: { model.move($0, with: $1) },
-                open: { model.open($0) },
-                clearMessage: { model.clearMessage() },
+            state: state,
+            actions: model.planActions(
                 openSettings: {
                     openWindow(id: "settings")
                     NSApp.activate()
                 },
-                quit: { NSApp.terminate(nil) },
-                prepareStart: { model.prepareStart($0) },
-                startWork: { model.startWork($0) },
-                openStandup: { model.openStandup() },
-                copyStandup: { model.copyStandup($0) },
-                postStandup: { model.postStandup($0) },
-                closePanel: { model.closePanel() },
-                openSlack: { model.openSlack($0) },
-                snoozeSlack: { model.snoozeSlack($0) },
-                markSlackHandled: { model.markSlackHandled($0) },
-                finish: { model.finish($0) }
-            )
+                openTask: { model.task?.open($0) })
         )
+        .environment(\.flowRow, FlowController.shared.row)
         .background(TopAnchor())
+    }
+
+    private var state: PlanState {
+        var s = PlanState(plan: model.plan, lastRefresh: model.lastRefresh, refreshing: model.refreshing,
+                          githubError: model.githubError, jiraError: model.jiraError,
+                          jiraConfigured: model.jiraConfigured, actionMessage: model.actionMessage,
+                          transitions: model.transitions, jiraStatusesAreDefault: model.jiraStatusesAreDefault,
+                          slackError: model.slackError, startWork: model.startDraft, standup: model.standupDraft)
+        if let ai = model.ai {
+            s.ai = ai.features
+            // A reply drafted from Ask Baton shows there, not here.
+            s.reply = ai.replyInAsk ? nil : ai.reply
+            s.nudge = ai.nudge
+            s.why = ai.why
+        }
+        return s
     }
 }

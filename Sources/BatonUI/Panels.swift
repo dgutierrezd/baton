@@ -63,6 +63,10 @@ struct StartWorkPanel: View {
                     .toggleStyle(.checkbox)
             }
 
+            if let check = draft.check {
+                TicketCheckView(check: check, copy: actions.copyText)
+            }
+
             Text("Creates the branch on GitHub from \(draft.base ?? "the default branch"), then copies \(Text("git fetch origin && git switch …").font(.caption.monospaced())) for Terminal. Nothing happens until you click Create branch.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -109,6 +113,8 @@ struct StartWorkPanel: View {
 struct StandupPanel: View {
     let draft: StandupDraft
     let actions: PlanActions
+    /// On-device Polish is on and available.
+    var canPolish = false
     @State private var text: String
     @State private var confirmingPost = false
     @AppStorage("standupStyle") private var styleRaw = Standup.Style.paragraph.rawValue
@@ -116,11 +122,12 @@ struct StandupPanel: View {
 
     private var style: Standup.Style { Standup.Style(rawValue: styleRaw) ?? .paragraph }
 
-    init(draft: StandupDraft, actions: PlanActions) {
+    init(draft: StandupDraft, actions: PlanActions, canPolish: Bool = false) {
         self.draft = draft
         self.actions = actions
+        self.canPolish = canPolish
         let saved = Standup.Style(rawValue: UserDefaults.standard.string(forKey: "standupStyle") ?? "") ?? .paragraph
-        _text = State(initialValue: draft.text(saved) ?? "")
+        _text = State(initialValue: draft.polished ?? draft.text(saved) ?? "")
     }
 
     var body: some View {
@@ -158,14 +165,27 @@ struct StandupPanel: View {
             }
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.04)))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+            .shimmer(draft.polishing)
 
-            Text("Written from your GitHub and Jira activity. Edit anything before you copy or post it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if let note = draft.polishNote {
+                Label(note, systemImage: note.hasPrefix("Polished") ? "checkmark.seal.fill" : "arrow.uturn.backward.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(note.hasPrefix("Polished") ? Color.green : Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Written from your GitHub and Jira activity. Edit anything before you copy or post it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             HStack {
                 Button("Close", action: actions.closePanel)
                     .keyboardShortcut(.cancelAction)
+                if canPolish {
+                    Button { actions.polishStandup(text) } label: { SparkleLabel(title: draft.polishing ? "Polishing…" : "Polish") }
+                        .disabled(draft.text == nil || draft.polishing || !StandupPolish.canPolish(text))
+                        .help("Rewrite as a friendly paragraph on your Mac — every PR and ticket stays exactly as written")
+                }
                 Spacer()
                 if let channel = draft.slackChannel {
                     Button(draft.posting ? "Posting…" : "Post to Slack…") { confirmingPost = true }
@@ -183,6 +203,7 @@ struct StandupPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: styleRaw) { text = draft.text(style) ?? text }
         .onChange(of: draft.text) { text = draft.text(style) ?? "" }
+        .onChange(of: draft.polished) { if let polished = draft.polished { text = polished } }
         .confirmationDialog("Post your standup to \(draft.slackChannel ?? "Slack")?", isPresented: $confirmingPost) {
             Button("Post") { actions.postStandup(text) }
             Button("Cancel", role: .cancel) {}
@@ -198,7 +219,7 @@ struct StandupPanel: View {
     }
 }
 
-private struct PanelTitle: View {
+struct PanelTitle: View {
     let symbol: String
     let tint: Color
     let title: String
@@ -227,5 +248,53 @@ private struct FieldLabel: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text).font(.subheadline).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+    }
+}
+
+/// "Ticket check" in the Start sheet: gaps found without AI, plus on-device questions for the reporter.
+struct TicketCheckView: View {
+    let check: TicketCheckState
+    let copy: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "checklist").foregroundStyle(.purple)
+                Text("Ticket check").font(.subheadline.weight(.semibold))
+                Spacer()
+                OnDeviceBadge()
+            }
+            switch check {
+            case .checking:
+                SkeletonLines(caption: "Reading the ticket on your Mac…")
+            case .failed(let message):
+                AIErrorLine(message: message)
+            case .done(let gaps, let questions):
+                if gaps.isEmpty {
+                    Label("Looks ready: description, acceptance criteria and links are there.", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline).foregroundStyle(.green)
+                } else {
+                    ChipRow(title: nil, chips: gaps.map(\.label), tint: .orange)
+                }
+                if !questions.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
+                            Text("\(i + 1). \(q)").font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .textSelection(.enabled)
+                    HStack {
+                        Spacer()
+                        Button("Copy questions") {
+                            copy(questions.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.purple.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.purple.opacity(0.15)))
     }
 }

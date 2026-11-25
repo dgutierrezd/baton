@@ -1,0 +1,9 @@
+{"id":"10001","key":"QL-3001","fields":{
+ "summary":"Export weekly reports as CSV","status":{"name":"In Progress","statusCategory":{"key":"indeterminate"}},
+ "priority":{"name":"High"},"issuetype":{"name":"Story"},"updated":"2026-11-24T17:02:11.123-0500","duedate":"2026-11-20",
+ "description":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Short description"}]},
+   {"type":"taskList","content":[{"type":"taskItem","attrs":{"localId":"a","state":"TODO"},"content":[{"type":"text","text":"Do it"}]}]}]},
+ "issuelinks":[
+  {"type":{"name":"Blocks","inward":"is blocked by","outward":"blocks"},"outwardIssue":{"key":"QL-3002","fields":{"summary":"Ship the dashboard","status":{"name":"To Do","statusCategory":{"key":"new"}}}}},
+  {"type":{"name":"Relates","inward":"relates to","outward":"relates to"},"inwardIssue":{"key":"QL-2990","fields":{"summary":"Old exporter","status":{"name":"Done","statusCategory":{"key":"done"}}}}}
+ ]}}

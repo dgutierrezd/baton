@@ -54,6 +54,14 @@ public struct JiraClient: Sendable {
         return obj["displayName"] as? String ?? obj["emailAddress"] as? String ?? "your account"
     }
 
+    /// The ticket with its description and links (a single-issue GET, so the list search stays small).
+    public func issueDetail(_ key: String) async throws -> JiraIssueDetail {
+        guard JiraKeys.isKey(key) else { throw Failure.malformed }
+        let fields = (Self.fields + ["description", "issuelinks"]).joined(separator: ",")
+        let data = try await request("GET", "/rest/api/3/issue/\(key)?fields=\(fields)", body: nil)
+        return try Self.parseIssueDetail(data, site: site)
+    }
+
     public func transitions(for key: String) async throws -> [JiraTransition] {
         let data = try await request("GET", "/rest/api/3/issue/\(key)/transitions", body: nil)
         return try Self.parseTransitions(data)
@@ -89,21 +97,47 @@ public struct JiraClient: Sendable {
     public static func parseIssues(_ data: Data, site: URL) throws -> [JiraIssue] {
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let issues = obj["issues"] as? [[String: Any]] else { throw Failure.malformed }
-        return issues.compactMap { issue in
-            guard let key = issue["key"] as? String, let f = issue["fields"] as? [String: Any] else { return nil }
-            let status = f["status"] as? [String: Any]
-            let categoryKey = (status?["statusCategory"] as? [String: Any])?["key"] as? String
-            return JiraIssue(
-                key: key,
-                summary: f["summary"] as? String ?? "",
-                status: status?["name"] as? String ?? "",
-                category: JiraIssue.Category(rawValue: categoryKey ?? "") ?? .todo,
-                priority: (f["priority"] as? [String: Any])?["name"] as? String,
-                type: (f["issuetype"] as? [String: Any])?["name"] as? String,
-                url: site.appendingPathComponent("browse/\(key)"),
-                updated: parseDate(f["updated"]),
-                due: (f["duedate"] as? String).flatMap(parseDay))
+        return issues.compactMap { parseIssue($0, site: site) }
+    }
+
+    static func parseIssue(_ issue: [String: Any], site: URL) -> JiraIssue? {
+        guard let key = issue["key"] as? String, let f = issue["fields"] as? [String: Any] else { return nil }
+        let status = f["status"] as? [String: Any]
+        return JiraIssue(
+            key: key,
+            summary: f["summary"] as? String ?? "",
+            status: status?["name"] as? String ?? "",
+            category: category(status),
+            priority: (f["priority"] as? [String: Any])?["name"] as? String,
+            type: (f["issuetype"] as? [String: Any])?["name"] as? String,
+            url: site.appendingPathComponent("browse/\(key)"),
+            updated: parseDate(f["updated"]),
+            due: (f["duedate"] as? String).flatMap(parseDay))
+    }
+
+    static func category(_ status: [String: Any]?) -> JiraIssue.Category {
+        let key = (status?["statusCategory"] as? [String: Any])?["key"] as? String
+        return JiraIssue.Category(rawValue: key ?? "") ?? .todo
+    }
+
+    /// One issue with its description (ADF) and issue links.
+    public static func parseIssueDetail(_ data: Data, site: URL) throws -> JiraIssueDetail {
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let issue = parseIssue(obj, site: site), let f = obj["fields"] as? [String: Any] else { throw Failure.malformed }
+        let description = f["description"].flatMap(ADFNode.init(json:)).flatMap { $0.isBlank ? nil : $0 }
+        let links: [JiraIssueLink] = (f["issuelinks"] as? [[String: Any]] ?? []).compactMap { link in
+            let type = link["type"] as? [String: Any]
+            let (other, relation): ([String: Any]?, String?) = link["outwardIssue"] != nil
+                ? (link["outwardIssue"] as? [String: Any], type?["outward"] as? String)
+                : (link["inwardIssue"] as? [String: Any], type?["inward"] as? String)
+            guard let other, let key = other["key"] as? String else { return nil }
+            let fields = other["fields"] as? [String: Any]
+            let status = fields?["status"] as? [String: Any]
+            return JiraIssueLink(relation: relation ?? "relates to", key: key, summary: fields?["summary"] as? String ?? "",
+                                 status: status?["name"] as? String ?? "", category: category(status),
+                                 url: site.appendingPathComponent("browse/\(key)"))
         }
+        return JiraIssueDetail(issue: issue, description: description, links: links)
     }
 
     public static func parseTransitions(_ data: Data) throws -> [JiraTransition] {

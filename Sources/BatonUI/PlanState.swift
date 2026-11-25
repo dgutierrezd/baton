@@ -21,6 +21,12 @@ public struct PlanState {
     public var standup: StandupDraft?
     /// Reference time for ages (injectable for previews).
     public var now: Date
+    /// On-device AI features that show (off when Apple Intelligence isn't available).
+    public var ai: AIFeatures = .off
+    /// AI panels, while open (each replaces the list like the Start and Standup sheets).
+    public var reply: ReplyPanelState?
+    public var nudge: NudgePanelState?
+    public var why: WhyPanelState?
 
     public init(plan: Plan = Plan(), lastRefresh: Date? = nil, refreshing: Bool = false, githubError: String? = nil,
                 jiraError: String? = nil, jiraConfigured: Bool = true, actionMessage: String? = nil,
@@ -34,7 +40,7 @@ public struct PlanState {
     }
 
     /// A sheet (Start or Standup) replaces the list while open.
-    public var hasPanel: Bool { startWork != nil || standup != nil }
+    public var hasPanel: Bool { startWork != nil || standup != nil || reply != nil || nudge != nil || why != nil }
 
     /// Nothing loaded yet and nothing failed: show the skeleton.
     public var isFirstLoad: Bool { lastRefresh == nil && githubError == nil }
@@ -71,6 +77,25 @@ public struct PlanActions {
     public var markSlackHandled: (SlackItem) -> Void
     /// Moves an In Progress ticket to In Review (after the row's confirmation).
     public var finish: (JiraIssue) -> Void
+    /// Opens the Task window for a ticket key. Nil = rows open in the browser as before.
+    public var openTask: ((String) -> Void)?
+
+    // On-device AI. Drafting is local; sending, posting and commenting only happen from a confirmation dialog.
+    /// "Reply…": opens the panel and starts an on-device draft.
+    public var openReply: (SlackItem) -> Void = { _ in }
+    /// Shorter / Clearer / Kinder (rewrites the given text) or Regenerate.
+    public var reviseReply: (ReplyRevision, String) -> Void = { _, _ in }
+    /// Posts in the message's thread, after the panel's confirmation.
+    public var sendReply: (SlackItem, String) -> Void = { _, _ in }
+    /// Copies text and says so.
+    public var copyText: (String) -> Void = { _ in }
+    public var openNudge: (PullRequest) -> Void = { _ in }
+    public var regenerateNudge: () -> Void = {}
+    /// Comments on the PR, after the panel's confirmation.
+    public var postNudge: (PullRequest, String) -> Void = { _, _ in }
+    public var openWhy: (PullRequest) -> Void = { _ in }
+    /// Rewrites the standup on-device (the panel keeps your text if a reference would be lost).
+    public var polishStandup: (String) -> Void = { _ in }
 
     public init(refresh: @escaping () -> Void, merge: @escaping (PullRequest) -> Void,
                 loadTransitions: @escaping (JiraIssue) -> Void, move: @escaping (JiraIssue, JiraTransition) -> Void,
@@ -81,13 +106,13 @@ public struct PlanActions {
                 postStandup: @escaping (String) -> Void = { _ in }, closePanel: @escaping () -> Void = {},
                 openSlack: @escaping (SlackItem) -> Void = { _ in }, snoozeSlack: @escaping (SlackItem) -> Void = { _ in },
                 markSlackHandled: @escaping (SlackItem) -> Void = { _ in },
-                finish: @escaping (JiraIssue) -> Void = { _ in }) {
+                finish: @escaping (JiraIssue) -> Void = { _ in }, openTask: ((String) -> Void)? = nil) {
         self.refresh = refresh; self.merge = merge; self.loadTransitions = loadTransitions; self.move = move
         self.open = open; self.clearMessage = clearMessage; self.openSettings = openSettings; self.quit = quit
         self.prepareStart = prepareStart; self.startWork = startWork; self.openStandup = openStandup
         self.copyStandup = copyStandup; self.postStandup = postStandup; self.closePanel = closePanel
         self.openSlack = openSlack; self.snoozeSlack = snoozeSlack; self.markSlackHandled = markSlackHandled
-        self.finish = finish
+        self.finish = finish; self.openTask = openTask
     }
 
     /// Does nothing; for previews.

@@ -33,6 +33,12 @@ public struct GitHubREST: Sendable {
         return try Self.createResult(status: status, data: data)
     }
 
+    /// Comments on a PR (PRs are issues for comments). Only called after an explicit confirmation in the UI.
+    public func comment(repo: String, number: Int, body: String) async throws {
+        let (status, data) = try await request("POST", "repos/\(repo)/issues/\(number)/comments", body: ["body": body])
+        try Self.check(status, data)
+    }
+
     func request(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> (Int, Data) {
         guard let url = URL(string: path, relativeTo: Self.api) else { throw GitHubClient.Failure.malformed }
         var req = URLRequest(url: url, timeoutInterval: 30)

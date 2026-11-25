@@ -1,0 +1,50 @@
+{"type":"doc","version":1,"content":[
+ {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Goal"}]},
+ {"type":"paragraph","attrs":{"localId":"p1"},"content":[
+  {"type":"text","text":"Let people "},
+  {"type":"text","text":"export","marks":[{"type":"strong"}]},
+  {"type":"text","text":" their "},
+  {"type":"text","text":"weekly","marks":[{"type":"em"}]},
+  {"type":"text","text":" report as "},
+  {"type":"text","text":"report.csv","marks":[{"type":"code"}]},
+  {"type":"text","text":". See "},
+  {"type":"text","text":"the spec","marks":[{"type":"link","attrs":{"href":"https://example.com/spec"}}]},
+  {"type":"text","text":" — ask "},
+  {"type":"mention","attrs":{"id":"abc123","text":"@Ana Example"}},
+  {"type":"text","text":"."}
+ ]},
+ {"type":"paragraph","content":[
+  {"type":"text","text":"Line one"},{"type":"hardBreak"},{"type":"text","text":"Line two"}
+ ]},
+ {"type":"paragraph","content":[]},
+ {"type":"bulletList","content":[
+  {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"CSV first"}]},
+   {"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"nested"}]}]}]}]},
+  {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"[ ] Check the date format"}]}]}
+ ]},
+ {"type":"orderedList","attrs":{"order":3,"localId":"o1"},"content":[
+  {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Open the report"}]}]},
+  {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Click Export"}]}]}
+ ]},
+ {"type":"taskList","attrs":{"localId":"tl1"},"content":[
+  {"type":"taskItem","attrs":{"localId":"t1","state":"TODO"},"content":[{"type":"text","text":"Write the exporter"}]},
+  {"type":"taskItem","attrs":{"localId":"t2","state":"DONE"},"content":[{"type":"text","text":"Agree on columns with "},{"type":"mention","attrs":{"id":"x","text":"@Lee"}}]}
+ ]},
+ {"type":"paragraph","content":[
+  {"type":"text","text":"- [ ] Add tests"},{"type":"hardBreak"},
+  {"type":"text","text":"[x] Update the docs"},{"type":"hardBreak"},
+  {"type":"text","text":"Not a checkbox line"}
+ ]},
+ {"type":"codeBlock","attrs":{"language":"swift"},"content":[{"type":"text","text":"let csv = export(report)\nprint(csv)"}]},
+ {"type":"rule"},
+ {"type":"blockquote","content":[{"type":"paragraph","content":[{"type":"text","text":"Quoted note"}]}]},
+ {"type":"panel","attrs":{"panelType":"warning"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Careful with time zones"}]}]},
+ {"type":"mysteryWidget","content":[{"type":"paragraph","content":[{"type":"text","text":"Fallback text"}]}]},
+ {"type":"paragraph","content":[
+  {"type":"text","text":"Due "},{"type":"date","attrs":{"timestamp":"1795996800000"}},
+  {"type":"text","text":" "},{"type":"status","attrs":{"text":"blocked","color":"red"}},
+  {"type":"text","text":" "},{"type":"emoji","attrs":{"shortName":":smile:","text":"🙂"}},
+  {"type":"text","text":" "},{"type":"inlineCard","attrs":{"url":"https://example.com/card"}},
+  {"type":"text","text":" "},{"type":"text","text":"bad","marks":[{"type":"link","attrs":{"href":"javascript:alert(1)"}}]}
+ ]}
+]}

@@ -9,6 +9,24 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// The morning brief's "Copy standup" button (copies to the clipboard; nothing is sent).
     var onCopyStandup: (() -> Void)?
 
+    /// Flow guard: while true, Baton's own notifications wait here and arrive together when flow ends.
+    static var holding = false
+    private static var held: [UNNotificationRequest] = []
+
+    static func releaseHeld() {
+        let requests = held
+        held = []
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        for request in requests { UNUserNotificationCenter.current().add(request) }
+    }
+
+    /// Delivers now, or holds it (latest per identifier) during flow.
+    private func deliver(_ request: UNNotificationRequest) {
+        guard Self.holding else { center?.add(request); return }
+        Self.held.removeAll { $0.identifier == request.identifier }
+        Self.held.append(request)
+    }
+
     nonisolated static let briefCategory = "morning-brief"
     nonisolated static let copyStandupAction = "copy-standup"
 
@@ -26,7 +44,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func morningBrief(_ plan: Plan) {
-        guard let center else { return }
+        guard center != nil else { return }
         let content = UNMutableNotificationContent()
         content.title = "Good morning — here's your day"
         var lines = [plan.summary]
@@ -34,7 +52,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = lines.joined(separator: "\n")
         content.sound = .default
         content.categoryIdentifier = Self.briefCategory
-        center.add(UNNotificationRequest(identifier: "morning-brief", content: content, trigger: nil))
+        deliver(UNNotificationRequest(identifier: "morning-brief", content: content, trigger: nil))
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

@@ -286,9 +286,16 @@ public struct StandupDraft: Sendable, Equatable {
     /// Where "Post to Slack…" posts, when Slack posting is set up.
     public var slackChannel: String?
     public var posting: Bool
+    /// On-device "Polish": the rewrite so far (streams in), whether it's still running, and a note when Baton
+    /// kept your text instead (the rewrite lost or invented a reference).
+    public var polished: String?
+    public var polishing: Bool
+    public var polishNote: String?
 
-    public init(text: String?, listText: String? = nil, heading: String, slackChannel: String? = nil, posting: Bool = false) {
+    public init(text: String?, listText: String? = nil, heading: String, slackChannel: String? = nil, posting: Bool = false,
+                polished: String? = nil, polishing: Bool = false, polishNote: String? = nil) {
         self.text = text; self.listText = listText; self.heading = heading; self.slackChannel = slackChannel; self.posting = posting
+        self.polished = polished; self.polishing = polishing; self.polishNote = polishNote
     }
 
     public func text(_ style: Standup.Style) -> String? { style == .list ? (listText ?? text) : text }

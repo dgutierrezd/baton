@@ -8,19 +8,23 @@ import SwiftUI
 public struct MenuBarLabel: View {
     let attention: Plan.Attention
     let loaded: Bool
+    /// Flow guard's "● 0:12" while you're in flow (one Text with the count, which menu-bar labels handle best).
+    let flow: String?
 
-    public init(attention: Plan.Attention, loaded: Bool) {
+    public init(attention: Plan.Attention, loaded: Bool, flow: String? = nil) {
         self.attention = attention
         self.loaded = loaded
+        self.flow = flow
     }
 
     public var body: some View {
         HStack(spacing: 3) {
             Image(nsImage: Self.icon(attention, loaded: loaded))
-            if attention.count > 0 { Text("\(attention.count)").monospacedDigit() }
+            let text = [attention.count > 0 ? "\(attention.count)" : nil, flow].compactMap { $0 }.joined(separator: "  ")
+            if !text.isEmpty { Text(text).monospacedDigit() }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.spoken(attention, loaded: loaded))
+        .accessibilityLabel(Self.spoken(attention, loaded: loaded) + (flow == nil ? "" : ", in flow"))
     }
 
     static func symbolName(_ a: Plan.Attention, loaded: Bool) -> String {

@@ -101,9 +101,22 @@ extension PlanItem {
     /// Start is the row's main button for to-dos; for in-progress tickets it's a quieter hover action.
     func startIsPrimary(in plan: Plan) -> Bool { canStart(in: plan) && issue?.category == .todo }
 
-    /// Clicking the row (or ⏎): Slack messages open in the Slack app, everything else in the browser.
+    /// ⏎ (and rows without a ticket): Slack messages open in the Slack app, everything else in the browser.
     @MainActor func open(with actions: PlanActions) {
         if let slack { actions.openSlack(slack) } else { actions.open(primaryURL) }
+    }
+
+    /// The ticket a click (or ⌘O) opens in the Task window: the ticket itself, or a PR's linked ticket.
+    var taskKey: String? { slack == nil ? issue?.key : nil }
+
+    /// Clicking the row: the Task window when the row has a ticket and the app supports it, else `open`.
+    @MainActor func click(with actions: PlanActions) {
+        if let key = taskKey, let openTask = actions.openTask { openTask(key) } else { open(with: actions) }
+    }
+
+    @MainActor func clickTargetName(_ actions: PlanActions) -> String {
+        if let key = taskKey, actions.openTask != nil { return "\(key) in the task window" }
+        return openTargetName
     }
 }
 

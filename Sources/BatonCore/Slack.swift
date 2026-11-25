@@ -66,9 +66,12 @@ public struct SlackMatch: Sendable, Equatable {
     public let user: String?
     public let text: String
     public let permalink: URL?
-    public init(channelId: String, place: Place, ts: String, threadTs: String?, user: String?, text: String, permalink: URL?) {
+    /// The sender's handle as search reports it (a fallback when there's no display name).
+    public let userName: String?
+    public init(channelId: String, place: Place, ts: String, threadTs: String?, user: String?, text: String, permalink: URL?,
+                userName: String? = nil) {
         self.channelId = channelId; self.place = place; self.ts = ts; self.threadTs = threadTs; self.user = user
-        self.text = text; self.permalink = permalink
+        self.text = text; self.permalink = permalink; self.userName = userName
     }
 
     public var key: String { SlackItem.key(channel: channelId, ts: ts) }

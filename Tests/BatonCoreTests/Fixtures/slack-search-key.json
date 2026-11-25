@@ -1,0 +1,7 @@
+{"ok":true,"query":"\"QL-3001\"","messages":{"total":5,"matches":[
+ {"type":"message","user":"UANA","username":"ana.example","ts":"1794999000.000800","text":"Pushed the exporter for QL-3001, can someone try <https://acme.atlassian.net/browse/QL-3001|QL-3001>?","permalink":"https://acme-example.slack.com/archives/C0000ENG/p1794999000000800","channel":{"id":"C0000ENG","name":"eng","is_channel":true}},
+ {"type":"message","user":"ULEE","username":"lee","ts":"1794990000.000100","text":"QL-30012 is a different ticket","permalink":"https://acme-example.slack.com/archives/C0000ENG/p1794990000000100","channel":{"id":"C0000ENG","name":"eng","is_channel":true}},
+ {"type":"message","user":"UPRI","username":"priya","ts":"1794995000.000300","text":"<@UANA> is QL-3001 ready for QA?","permalink":"https://acme-example.slack.com/archives/D0000PRI/p1794995000000300","channel":{"id":"D0000PRI","name":"UPRI","is_im":true}},
+ {"type":"message","user":"UANA","username":"ana.example","ts":"1794999000.000800","text":"Pushed the exporter for QL-3001, can someone try <https://acme.atlassian.net/browse/QL-3001|QL-3001>?","permalink":"https://acme-example.slack.com/archives/C0000ENG/p1794999000000800","channel":{"id":"C0000ENG","name":"eng","is_channel":true}},
+ {"type":"message","user":"UJO","ts":"1794980000.000500","text":"Design for QL-3001 is in the file","permalink":"https://acme-example.slack.com/archives/G0000GRP/p1794980000000500","channel":{"id":"G0000GRP","name":"mpdm-jo--me","is_mpim":true}}
+]}}

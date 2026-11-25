@@ -75,6 +75,7 @@ public struct GitHubClient: Sendable {
           repository { nameWithOwner viewerDefaultMergeMethod }
           commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
           latestReviews(first: 30) { nodes { author { login } submittedAt } }
+          reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { name } ... on Mannequin { login } } } }
         }
         """
     }
@@ -174,7 +175,11 @@ public struct GitHubClient: Sendable {
             createdAt: date(n["createdAt"]) ?? .distantPast, updatedAt: date(n["updatedAt"]) ?? .distantPast,
             mergedAt: date(n["mergedAt"]), review: review, checks: checks, mergeable: mergeable,
             additions: n["additions"] as? Int ?? 0, deletions: n["deletions"] as? Int ?? 0,
-            defaultMergeMethod: (n["repository"] as? [String: Any])?["viewerDefaultMergeMethod"] as? String ?? "MERGE")
+            defaultMergeMethod: (n["repository"] as? [String: Any])?["viewerDefaultMergeMethod"] as? String ?? "MERGE",
+            requestedReviewers: ((n["reviewRequests"] as? [String: Any])?["nodes"] as? [[String: Any]] ?? []).compactMap {
+                let who = $0["requestedReviewer"] as? [String: Any]
+                return who?["login"] as? String ?? who?["name"] as? String
+            })
     }
 
     static func lastReview(by login: String, in n: [String: Any]) -> Date? {

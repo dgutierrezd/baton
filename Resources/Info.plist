@@ -11,5 +11,7 @@
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Baton listens only after you click the mic in Ask Baton, and transcribes what you say on this Mac.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Baton turns what you say in Ask Baton into text on this Mac (on-device only, nothing is sent).</string>
 </dict>
 </plist>

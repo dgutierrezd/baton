@@ -32,8 +32,8 @@ struct PlanRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isButton)
-                        .accessibilityHint("Opens \(openTargetName)")
-                        .accessibilityAction { item.open(with: actions) }
+                        .accessibilityHint("Opens \(item.clickTargetName(actions))")
+                        .accessibilityAction { item.click(with: actions) }
                     HStack(spacing: 2) {
                         secondaryActions
                             .opacity(hovering ? 1 : 0)
@@ -64,8 +64,8 @@ struct PlanRow: View {
         .contentShape(Rectangle())
         .padding(.horizontal, 6)
         .onHover { hovering = $0 }
-        .onTapGesture { item.open(with: actions) }
-        .help("Open \(openTargetName)")
+        .onTapGesture { item.click(with: actions) }
+        .help("Open \(item.clickTargetName(actions))")
         .contextMenu { contextMenu }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -104,17 +104,36 @@ struct PlanRow: View {
             }
         case .slack:
             if let slack = item.slack {
-                Button("Open in Slack") { actions.openSlack(slack) }
-                    .controlSize(.small)
-                    .help("Open the message in Slack")
+                if state.ai.canReply {
+                    Button { actions.openReply(slack) } label: { SparkleLabel(title: "Reply…") }
+                        .controlSize(.small)
+                        .help("Draft a reply in your voice, on your Mac. Nothing is sent without your confirmation.")
+                } else {
+                    Button("Open in Slack") { actions.openSlack(slack) }
+                        .controlSize(.small)
+                        .help("Open the message in Slack")
+                }
             }
-        case .fix, .waiting:
-            EmptyView()
+        case .fix(let reason):
+            if reason == "Checks failing", state.ai.canExplain, let pr = item.pr {
+                Button { actions.openWhy(pr) } label: { SparkleLabel(title: "Why?") }
+                    .controlSize(.small)
+                    .help("Read the failed run's log on your Mac and explain it (read-only)")
+            }
+        case .waiting:
+            if state.ai.canNudge, Nudge.isEligible(item, now: state.now), let pr = item.pr {
+                Button { actions.openNudge(pr) } label: { SparkleLabel(title: "Nudge…") }
+                    .controlSize(.small)
+                    .help("Draft a polite nudge to the reviewers (you confirm before it's posted)")
+            }
         }
     }
 
     @ViewBuilder private var secondaryActions: some View {
         if let slack = item.slack {
+            if state.ai.canReply {
+                RowIconButton(symbol: "arrow.up.right.square", label: "Open in Slack") { actions.openSlack(slack) }
+            }
             RowIconButton(symbol: "moon.zzz", label: "Snooze 2 hours") { actions.snoozeSlack(slack) }
             RowIconButton(symbol: "checkmark", label: "Mark handled") { actions.markSlackHandled(slack) }
         } else {
@@ -130,10 +149,17 @@ struct PlanRow: View {
             RowIconButton(symbol: "ticket", label: "Open \(issue.key) in Jira") { actions.open(issue.url) }
         }
         RowIconButton(symbol: "link", label: "Copy link") { copy(primaryURL.absoluteString) }
+        if opensTask {
+            // The row opens the Task window; the old click target (browser) moves here.
+            RowIconButton(symbol: "arrow.up.right.square", label: "Open \(openTargetName)") { item.open(with: actions) }
+        }
     }
 
     @ViewBuilder private var contextMenu: some View {
         if let slack = item.slack {
+            if state.ai.canReply {
+                Button("Reply…") { actions.openReply(slack) }
+            }
             Button("Open in Slack") { actions.openSlack(slack) }
             Divider()
             Button("Snooze 2 Hours") { actions.snoozeSlack(slack) }
@@ -143,7 +169,13 @@ struct PlanRow: View {
         }
     }
 
+    private var opensTask: Bool { item.taskKey != nil && actions.openTask != nil }
+
     @ViewBuilder private var linkMenu: some View {
+        if let key = item.taskKey, let openTask = actions.openTask {
+            Button("Open \(key) in Task Window") { openTask(key) }
+            Divider()
+        }
         if let issue = item.issue, item.canStart(in: state.plan) {
             Button("Start \(issue.key)…") { actions.prepareStart(issue) }
             Divider()

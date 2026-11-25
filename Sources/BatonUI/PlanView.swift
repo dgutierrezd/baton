@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The menu-bar popover: header with the next best action, the sections, and a footer.
 ///
-/// Keyboard: ↑/↓ select a row, ⏎ opens it, ⌘⏎ runs its primary action (Merge still asks to confirm;
+/// Keyboard: ↑/↓ select a row, ⏎ opens it in the browser, ⌘O opens its ticket in the Task window (a click does
+/// too), ⌘⏎ runs its primary action (Merge still asks to confirm;
 /// Move only opens the ticket — a status change always needs a menu choice). With nothing selected,
 /// ⏎ and ⌘⏎ act on the Up next card. Esc clears the selection. While a sheet (Start, Standup) is open it
 /// replaces the list, and the keys belong to the sheet.
@@ -56,6 +57,13 @@ public struct PlanView: View {
                 if press.modifiers.contains(.command) { performPrimary(item) } else { item.open(with: actions) }
                 return .handled
             }
+            .onKeyPress(keys: ["o"]) { press in
+                // ⌘O: the selected row's ticket (or Up next's) in the Task window.
+                guard press.modifiers.contains(.command), !state.hasPanel, let key = keyboardTarget?.taskKey,
+                      let openTask = actions.openTask else { return .ignored }
+                openTask(key)
+                return .handled
+            }
             .onKeyPress(.escape) {
                 guard !state.hasPanel, selection != nil else { return .ignored }
                 selection = nil
@@ -67,14 +75,7 @@ public struct PlanView: View {
             }
             .onAppear { focused = true }
         }
-        .confirmationDialog("Merge \(mergeCandidate?.shortName ?? "")?", isPresented: Binding(
-            get: { mergeCandidate != nil }, set: { if !$0 { mergeCandidate = nil } }
-        ), presenting: mergeCandidate) { pr in
-            Button("\(pr.defaultMergeMethod.capitalized) and merge") { actions.merge(pr) }
-            Button("Cancel", role: .cancel) {}
-        } message: { pr in
-            Text("\(pr.title)\n\nApproved and all checks passed. This merges into the base branch on GitHub.")
-        }
+        .mergeConfirmation($mergeCandidate, merge: actions.merge)
     }
 
     // MARK: Regions
@@ -82,6 +83,7 @@ public struct PlanView: View {
     private var top: some View {
         VStack(spacing: 0) {
             PlanHeader(state: state)
+            FlowRowSlot()   // the Flow guard row, when the app provides one (FlowViews.swift)
             if let message = state.actionMessage {
                 ActionMessageBar(message: message, dismiss: actions.clearMessage)
             }
@@ -100,8 +102,20 @@ public struct PlanView: View {
             StartWorkPanel(draft: draft, actions: actions)
                 .id(draft.issue.key)
         } else if let draft = state.standup {
-            StandupPanel(draft: draft, actions: actions)
+            StandupPanel(draft: draft, actions: actions, canPolish: state.ai.canPolish)
                 .id(draft.text == nil ? "loading" : "ready")
+        } else if let reply = state.reply {
+            ReplyPanel(state: reply, actions: actions)
+                .id("reply:\(reply.item.id)")
+                .transition(.opacity)
+        } else if let nudge = state.nudge {
+            NudgePanel(state: nudge, actions: actions)
+                .id("nudge:\(nudge.pr.id)")
+                .transition(.opacity)
+        } else if let why = state.why {
+            WhyPanel(state: why, actions: actions)
+                .id("why:\(why.pr.id)")
+                .transition(.opacity)
         } else if staticList {
             // Snapshot rendering: ImageRenderer can't draw NSScrollView content.
             listContent
@@ -308,8 +322,15 @@ struct NextUpCard: View {
                 .help("Open the changes (⌘⏎)")
         case .slack:
             if let slack = item.slack {
-                Button("Open in Slack") { actions.openSlack(slack) }
-                    .help("Open the message in Slack (⌘⏎)")
+                if state.ai.canReply {
+                    Button { actions.openReply(slack) } label: { SparkleLabel(title: "Reply…") }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.purple)
+                        .help("Draft a reply on your Mac (nothing is sent without your confirmation)")
+                } else {
+                    Button("Open in Slack") { actions.openSlack(slack) }
+                        .help("Open the message in Slack (⌘⏎)")
+                }
             }
         case .work where item.startIsPrimary(in: state.plan):
             if let issue = item.issue {
@@ -321,6 +342,20 @@ struct NextUpCard: View {
         case .fix, .work, .waiting:
             Button("Open") { actions.open(item.primaryURL) }
                 .help("Open \(item.openTargetName)")
+        }
+    }
+}
+
+extension View {
+    /// The one Merge confirmation (popover rows, Up next, ⌘⏎ and the Task window): nothing merges without it.
+    func mergeConfirmation(_ candidate: Binding<PullRequest?>, merge: @escaping (PullRequest) -> Void) -> some View {
+        confirmationDialog("Merge \(candidate.wrappedValue?.shortName ?? "")?", isPresented: Binding(
+            get: { candidate.wrappedValue != nil }, set: { if !$0 { candidate.wrappedValue = nil } }
+        ), presenting: candidate.wrappedValue) { pr in
+            Button("\(pr.defaultMergeMethod.capitalized) and merge") { merge(pr) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pr in
+            Text("\(pr.title)\n\nApproved and all checks passed. This merges into the base branch on GitHub.")
         }
     }
 }
@@ -399,7 +434,8 @@ struct PlanFooter: View {
                              action: actions.openStandup)
                 .disabled(state.lastRefresh == nil || state.standup != nil)
             FooterIconButton(symbol: "arrow.clockwise", label: "Refresh", action: actions.refresh)
-                .keyboardShortcut("r")
+                // ⌘R is Regenerate while a draft panel is open.
+                .keyboardShortcut(state.reply != nil || state.nudge != nil ? nil : KeyboardShortcut("r"))
                 .disabled(state.refreshing)
             FooterIconButton(symbol: "gearshape", label: "Settings…", action: actions.openSettings)
                 .keyboardShortcut(",")

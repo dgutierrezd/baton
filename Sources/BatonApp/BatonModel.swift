@@ -1,5 +1,6 @@
 import AppKit
 import BatonCore
+import BatonUI
 import Foundation
 import Observation
 
@@ -21,12 +22,25 @@ enum Pref {
     static let slackLookbackDays = "slackLookbackDays"
     static let slackStandupChannel = "slackStandupChannel"   // empty = no "Post to Slack…"
     static let slackHidden = "slackHidden"             // [message key: hidden-until seconds]; keys only, no text
+    static let openTaskAfterStart = "openTaskAfterStart"
+    static let taskHotKey = "taskHotKey"               // ⌃⌥B opens the Task window ("where was I?")
+    // On-device AI (Apple Intelligence). Everything defaults to on: it's free and stays on this Mac.
+    static let aiReply = "aiReply"
+    static let aiNudge = "aiNudge"
+    static let aiAsk = "aiAsk"
+    static let aiPolish = "aiPolish"
+    static let aiWhy = "aiWhy"
+    static let aiTicketCheck = "aiTicketCheck"
+    static let aiVoice = "aiVoice"
+    static let askHotKey = "askHotKey"                 // AskHotKey raw value
 
     static let defaultJiraSite = "https://quilthealth1.atlassian.net"
     static let defaultStartRepo = "quilthealth/platform"
     static let defaultMorningHour = 9
     static let defaultSlackThresholdHours = 2
     static let defaultSlackLookbackDays = 3
+    static let defaultOpenTaskAfterStart = true
+    static let defaultTaskHotKey = true
 
     static var defaults: UserDefaults { .standard }
 
@@ -44,6 +58,17 @@ enum Pref {
     static func int(_ key: String, default fallback: Int) -> Int {
         defaults.object(forKey: key) as? Int ?? fallback
     }
+    static func bool(_ key: String, default fallback: Bool) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? fallback
+    }
+
+    static let defaultAIFeature = true
+    static let defaultAskHotKey = AskHotKey.controlOptionA
+    static func aiEnabled(_ key: String) -> Bool { bool(key, default: defaultAIFeature) }
+    static var askHotKeyValue: AskHotKey { AskHotKey(rawValue: string(askHotKey, default: defaultAskHotKey.rawValue)) ?? defaultAskHotKey }
+
+    static var openTaskAfterStartValue: Bool { bool(openTaskAfterStart, default: defaultOpenTaskAfterStart) }
+    static var taskHotKeyValue: Bool { bool(taskHotKey, default: defaultTaskHotKey) }
 
     static var startRepoValue: String { string(startRepo, default: defaultStartRepo) }
     /// Your override, or nil to infer it from your PR branches.
@@ -102,6 +127,12 @@ final class BatonModel {
         n.onCopyStandup = { [weak self] in Task { await self?.copyStandupFromNotification() } }
         return n
     }()
+    /// The Task window's model (set by it); Start tells it which ticket you just started.
+    @ObservationIgnored weak var task: TaskWindowModel?
+    /// On-device AI panels and Ask Baton (set by it).
+    @ObservationIgnored weak var ai: AIController?
+    /// Whether the Slack token has chat:write (checked once per session, read-only).
+    @ObservationIgnored private var slackCanPostCache: Bool?
     /// Last fetch, kept so a status-filter change re-plans without hitting the network.
     @ObservationIgnored private var lastFetch: (github: GitHubSnapshot, mine: [JiraIssue], linked: [String: JiraIssue])?
 
@@ -318,8 +349,10 @@ final class BatonModel {
         let repo = Pref.startRepoValue
         let prefix = Pref.branchPrefixValue ?? inferredBranchPrefix ?? ""
         standupDraft = nil
+        ai?.closePanels()
         startDraft = StartWorkDraft(issue: issue, branch: StartWork.branchName(prefix: prefix, key: issue.key, summary: issue.summary),
                                     repo: repo, offerMove: jira != nil && StartWork.offersMove(issue))
+        ai?.checkTicket(issue)
         guard StartWork.isValidRepo(repo) else {
             startDraft?.baseError = "“\(repo)” isn't owner/name — fix it in Settings → Start work."
             return
@@ -335,46 +368,53 @@ final class BatonModel {
     }
 
     func startWork(_ request: StartWorkRequest) {
-        guard let token = githubToken else { return }
+        guard githubToken != nil else { return }
         startDraft = nil
-        let key = request.issue.key
         actionMessage = "Creating \(request.branch)…"
         Task {
-            let rest = GitHubREST(token: token)
-            var parts: [String] = []
+            do { actionMessage = try await performStart(request) } catch { actionMessage = error.localizedDescription }
+        }
+    }
+
+    /// Creates the branch, moves the ticket (if asked), copies `git switch`. Returns the summary line.
+    private func performStart(_ request: StartWorkRequest) async throws -> String {
+        guard let token = githubToken else { throw AskActionError("Sign in to GitHub first.") }
+        let key = request.issue.key
+        let rest = GitHubREST(token: token)
+        var parts: [String] = []
+        do {
+            let sha = try await rest.headSHA(repo: request.repo, branch: request.base)
+            switch try await rest.createBranch(repo: request.repo, name: request.branch, sha: sha) {
+            case .created: parts.append("Created \(request.branch) from \(request.base).")
+            case .alreadyExists: parts.append("\(request.branch) already exists, so Baton used it.")
+            }
+        } catch {
+            throw AskActionError("Couldn't create \(request.branch): \(error)")
+        }
+        if request.moveToInProgress, let jira {
             do {
-                let sha = try await rest.headSHA(repo: request.repo, branch: request.base)
-                switch try await rest.createBranch(repo: request.repo, name: request.branch, sha: sha) {
-                case .created: parts.append("Created \(request.branch) from \(request.base).")
-                case .alreadyExists: parts.append("\(request.branch) already exists, so Baton used it.")
+                if let t = StartWork.inProgressTransition(try await jira.transitions(for: key)) {
+                    try await jira.transition(key, to: t)
+                    parts.append("\(key) → \(t.toStatus).")
+                } else {
+                    parts.append("\(key) has no In Progress transition; move it in Jira.")
                 }
             } catch {
-                actionMessage = "Couldn't create \(request.branch): \(error)"
-                return
+                parts.append("Couldn't move \(key): \(error).")
             }
-            if request.moveToInProgress, let jira {
-                do {
-                    if let t = StartWork.inProgressTransition(try await jira.transitions(for: key)) {
-                        try await jira.transition(key, to: t)
-                        parts.append("\(key) → \(t.toStatus).")
-                    } else {
-                        parts.append("\(key) has no In Progress transition; move it in Jira.")
-                    }
-                } catch {
-                    parts.append("Couldn't move \(key): \(error).")
-                }
-            }
-            copy(StartWork.checkoutCommand(branch: request.branch))
-            parts.append("Copied the git switch command; paste it in Terminal.")
-            actionMessage = parts.joined(separator: " ")
-            await refresh()
         }
+        copy(StartWork.checkoutCommand(branch: request.branch))
+        parts.append("Copied the git switch command; paste it in Terminal.")
+        task?.didStart(key, open: Pref.openTaskAfterStartValue)
+        await refresh()
+        return parts.joined(separator: " ")
     }
 
     // MARK: - Standup (copy is local; posting needs a confirmation)
 
     func openStandup() {
         startDraft = nil
+        ai?.closePanels()
         let now = Date()
         let since = Standup.previousWorkdayStart(before: now)
         let label = Standup.sinceLabel(since, now: now)
@@ -436,6 +476,7 @@ final class BatonModel {
     func closePanel() {
         startDraft = nil
         standupDraft = nil
+        ai?.closePanels()
     }
 
     private func copy(_ string: String) {
@@ -512,6 +553,70 @@ final class BatonModel {
     }
 
     func open(_ url: URL) { NSWorkspace.shared.open(url) }
+
+    // MARK: - Task window support (read-only fetches; actions reuse the ones above)
+
+    var myIssues: [JiraIssue] { lastFetch?.mine ?? [] }
+    var githubSnapshot: GitHubSnapshot? { lastFetch?.github }
+    var projectKeySet: Set<String> { projectKeys }
+    var slackConfigured: Bool { slack != nil }
+    /// A ticket Baton already knows (yours, or linked from a PR).
+    func knownIssue(_ key: String) -> JiraIssue? {
+        lastFetch.flatMap { $0.mine.first { $0.key == key } ?? $0.linked[key] }
+    }
+
+    func issueDetail(_ key: String) async throws -> JiraIssueDetail {
+        guard let jira else { throw JiraClient.Failure.http(401, "Connect Jira in Settings") }
+        return try await jira.issueDetail(key)
+    }
+
+    /// Up to 5 recent Slack messages mentioning `key`, with sender names (cached for the session). Nil when
+    /// Slack isn't connected. Read-only: one `search.messages` plus a few `users.info` lookups.
+    func slackMentions(of key: String) async throws -> [SlackItem]? {
+        guard let slack else { return nil }
+        let me: SlackIdentity
+        if let id = slackIdentity { me = id } else { me = try await slack.authTest(); slackIdentity = me }
+        let matches = try await slack.searchMessages(TaskSlack.query(for: key))
+        let ids = Set(matches.prefix(10).flatMap { [$0.user].compactMap { $0 } + SlackRadar.mentionedUsers(in: $0.text) })
+            .subtracting(slackNames.keys).subtracting([me.userId])
+        for id in ids.sorted().prefix(10) {
+            if let name = try? await slack.userName(id) { slackNames[id] = name }
+        }
+        var names = slackNames
+        names[me.userId] = "you"
+        return TaskSlack.mentions(of: key, in: matches, teamId: me.teamId, names: names)
+    }
+
+    /// The popover's and the Task window's actions (one mapping, so both confirm the same way).
+    func planActions(openSettings: @escaping () -> Void, openTask: ((String) -> Void)?) -> PlanActions {
+        var actions = PlanActions(
+            refresh: { Task { await self.refresh() } },
+            merge: { self.merge($0) },
+            loadTransitions: { self.loadTransitions($0) },
+            move: { self.move($0, with: $1) },
+            open: { self.open($0) },
+            clearMessage: { self.clearMessage() },
+            openSettings: openSettings,
+            quit: { NSApp.terminate(nil) },
+            prepareStart: { self.prepareStart($0) },
+            startWork: { self.startWork($0) },
+            openStandup: { self.openStandup() },
+            copyStandup: { self.copyStandup($0) },
+            postStandup: { self.postStandup($0) },
+            closePanel: { self.closePanel() },
+            openSlack: { self.openSlack($0) },
+            snoozeSlack: { self.snoozeSlack($0) },
+            markSlackHandled: { self.markSlackHandled($0) },
+            finish: { self.finish($0) },
+            openTask: openTask)
+        ai?.wire(&actions)
+        return actions
+    }
+
+    func copyToClipboard(_ string: String, announce: Bool = false) {
+        copy(string)
+        if announce { actionMessage = "Copied \(string)" }
+    }
     func clearMessage() { actionMessage = nil }
 
     /// What's missing for Jira, or nil when it's fully configured.
@@ -534,8 +639,121 @@ final class BatonModel {
         }
     }
 
+    // MARK: - On-device AI support (reads; the writes below run only from a confirmed proposal or dialog)
+
+    var linkedIssues: [String: JiraIssue] { lastFetch?.linked ?? [:] }
+    var githubTokenForAI: String? { githubToken }
+    var slackForAI: SlackClient? { slack }
+
+    func announce(_ message: String?) { actionMessage = message }
+
+    /// Lets the AI controller update the open sheets (Polish streams into the standup; Ticket check into Start).
+    func updateStandup(_ change: (inout StandupDraft) -> Void) {
+        guard var d = standupDraft else { return }
+        change(&d)
+        standupDraft = d
+    }
+    func updateStart(for key: String, _ change: (inout StartWorkDraft) -> Void) {
+        guard var d = startDraft, d.issue.key == key else { return }
+        change(&d)
+        startDraft = d
+    }
+
+    /// Everything Ask Baton's tools may read.
+    func askContext(nudgedToday: Set<String>) -> AskContext {
+        AskContext(plan: plan, myIssues: myIssues, linked: linkedIssues, github: lastFetch?.github, projects: projectKeys,
+                   nudgedToday: nudgedToday)
+    }
+
+    /// The deterministic standup text (paragraph), for Ask Baton.
+    func standupParagraph() async -> String { await buildStandup()?.text(.paragraph) ?? Standup.nothing }
+
+    /// Whether the Slack token may post (chat:write), from the scopes header of auth.test. Cached per session.
+    func slackCanPost() async -> Bool {
+        if let cached = slackCanPostCache { return cached }
+        guard let slack, let scopes = try? await slack.grantedScopes() else { return false }
+        slackCanPostCache = scopes.contains("chat:write")
+        return slackCanPostCache ?? false
+    }
+
+    /// The conversation around an unanswered message, oldest first: the thread for mentions and threaded DMs, else
+    /// the DM's recent history. Also returns the raw texts (with URLs) for finding linked PRs and tickets. Read-only.
+    func slackThread(_ item: SlackItem) async throws -> (lines: [ThreadLine], raw: [String]) {
+        guard let slack else { return ([], []) }
+        let me: SlackIdentity
+        if let id = slackIdentity { me = id } else { me = try await slack.authTest(); slackIdentity = me }
+        var messages: [SlackMessage]
+        if case .mention = item.place {
+            let root = item.threadTs ?? item.ts
+            messages = try await slack.replies(channel: item.channelId, thread: root, oldest: root, limit: 30)
+        } else if let thread = item.threadTs {
+            messages = try await slack.replies(channel: item.channelId, thread: thread, oldest: thread, limit: 30)
+        } else {
+            messages = try await slack.history(channel: item.channelId, oldest: item.date.addingTimeInterval(-3 * 86_400), limit: 15)
+        }
+        messages = messages.filter(\.isHuman).sorted { $0.date < $1.date }
+        let ids = Set(messages.flatMap { [$0.user].compactMap { $0 } + SlackRadar.mentionedUsers(in: $0.text) })
+            .subtracting(slackNames.keys).subtracting([me.userId])
+        for id in ids.sorted().prefix(10) {
+            if let name = try? await slack.userName(id) { slackNames[id] = name }
+        }
+        var names = slackNames
+        names[me.userId] = "you"
+        let lines = messages.map { m in
+            ThreadLine(author: m.user.flatMap { names[$0] } ?? "Someone", text: SlackRadar.snippet(m.text, names: names, limit: 500),
+                       isMe: m.user == me.userId)
+        }
+        return (lines, messages.map(\.text))
+    }
+
+    /// Replies in the message's thread (after the panel's confirmation), then marks it handled.
+    func sendSlackReply(_ item: SlackItem, text: String) async throws {
+        guard let slack else { throw AskActionError("Connect Slack in Settings first.") }
+        try await slack.postMessage(channel: item.channelId, text: text, threadTs: item.threadTs ?? item.ts)
+        markSlackHandled(item)
+    }
+
+    /// Ask Baton's "Move to In Review" (after the panel's confirm).
+    func finishNow(_ issue: JiraIssue) async throws -> String {
+        guard let jira else { throw AskActionError("Connect Jira in Settings first.") }
+        let available = try await jira.transitions(for: issue.key)
+        guard let target = StartWork.reviewTransition(available) else {
+            throw AskActionError("\(issue.key) has no In Review transition.")
+        }
+        try await jira.transition(issue.key, to: target)
+        await refresh()
+        return "\(issue.key) → \(target.toStatus)"
+    }
+
+    /// Ask Baton's "Merge" (after the panel's confirm).
+    func mergeNow(_ pr: PullRequest) async throws -> String {
+        guard let github else { throw AskActionError("Sign in to GitHub first.") }
+        try await github.merge(pr)
+        await refresh()
+        return "Merged \(pr.shortName)"
+    }
+
+    /// Ask Baton's "Start": the same branch name and repo the Start sheet would suggest, created after the confirm.
+    func startNow(_ issue: JiraIssue) async throws -> String {
+        guard let token = githubToken else { throw AskActionError("Sign in to GitHub first.") }
+        let repo = Pref.startRepoValue
+        guard StartWork.isValidRepo(repo) else { throw AskActionError("Fix the repository in Settings → Start work.") }
+        let prefix = Pref.branchPrefixValue ?? inferredBranchPrefix ?? ""
+        let base = try await GitHubREST(token: token).defaultBranch(repo: repo)
+        let request = StartWorkRequest(issue: issue, branch: StartWork.branchName(prefix: prefix, key: issue.key, summary: issue.summary),
+                                       repo: repo, base: base, moveToInProgress: jira != nil && StartWork.offersMove(issue))
+        return try await performStart(request)
+    }
+
+    /// Comments on a PR (after a confirmation).
+    func commentOnPR(_ pr: PullRequest, body: String) async throws {
+        guard let token = githubToken else { throw AskActionError("Sign in to GitHub first.") }
+        try await GitHubREST(token: token).comment(repo: pr.repo, number: pr.number, body: body)
+    }
+
     /// Called after settings change.
     func reconfigure() {
+        slackCanPostCache = nil
         projectKeys = []
         slackIdentity = nil
         slackAnswered = []

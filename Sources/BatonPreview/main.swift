@@ -11,7 +11,7 @@ let args = CommandLine.arguments
 let outDir = URL(fileURLWithPath: args.count > 1 ? args[1] : FileManager.default.currentDirectoryPath)
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
-let screenHeight = args.count > 2 ? CGFloat(Double(args[2]) ?? 0) : PopoverMetrics.visibleScreenHeight
+let screenHeight = args.count > 2 ? CGFloat(Double(args[2]) ?? PopoverMetrics.visibleScreenHeight) : PopoverMetrics.visibleScreenHeight
 try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
 struct Scenario {
@@ -177,7 +177,63 @@ func renderMenuBar() throws {
     }
 }
 
+/// The Task window, natively in a real titled window (so the toolbar renders), light and dark.
+@MainActor
+func renderTask(_ name: String, _ state: TaskWindowState, dark: Bool, size: NSSize = NSSize(width: 820, height: 560)) throws {
+    let controller = NSHostingController(rootView: TaskWindowView(state: state, actions: .inert, plan: .inert))
+    let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -6_000, y: -6_000), size: size),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    window.contentViewController = controller
+    window.toolbarStyle = .unified
+    window.titleVisibility = .hidden   // as the app's `.windowToolbarStyle(.unified(showsTitle: false))`
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    window.setContentSize(size)
+    window.orderFrontRegardless()
+    for _ in 0..<8 {
+        window.setContentSize(size)
+        window.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+    guard let frame = window.contentView?.superview else { throw NSError(domain: "render", code: 4) }
+    guard let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { throw NSError(domain: "render", code: 5) }
+    frame.cacheDisplay(in: frame.bounds, to: rep)
+    window.orderOut(nil)
+    let url = outDir.appendingPathComponent("task-\(name)-\(dark ? "dark" : "light").png")
+    try rep.representation(using: .png, properties: [:])!.write(to: url)
+    print("\(url.path)  \(Int(frame.bounds.width))x\(Int(frame.bounds.height))pt")
+}
+
+let taskScenarios: [(String, TaskWindowState)] = [
+    ("full", SampleData.taskFull),
+    ("empty", SampleData.taskEmpty),
+    ("loading", SampleData.taskLoading),
+    ("picker", SampleData.taskPicker),
+]
+
 MainActor.assumeIsolated {
+    // `BatonPreview <dir> flow` renders only the Flow guard row (FlowPreviews.swift).
+    if args.count > 2, args[2] == "flow" {
+        renderFlowPreviews()
+        exit(0)
+    }
+    // `BatonPreview <dir> ai` renders only the on-device AI panels.
+    if args.count > 2, args[2] == "ai" {
+        renderAIPreviews()
+        exit(0)
+    }
+    // `BatonPreview <dir> task` renders only the Task window.
+    if args.count > 2, args[2] == "task" {
+        for (name, state) in taskScenarios {
+            for dark in [false, true] {
+                do { try renderTask(name, state, dark: dark) } catch { print("failed task \(name): \(error)") }
+            }
+        }
+        do { try renderTask("full-tall", SampleData.taskFull, dark: true, size: NSSize(width: 820, height: 1_240)) }
+        catch { print("failed task tall: \(error)") }
+        do { try renderTask("full-narrow", SampleData.taskFull, dark: false, size: NSSize(width: 700, height: 600)) }
+        catch { print("failed task narrow: \(error)") }
+        exit(0)
+    }
     print("visible screen height: \(screenHeight)pt, popover cap ≈ \(Int(screenHeight * PopoverMetrics.screenFraction))pt")
     for s in scenarios {
         for dark in [false, true] {
