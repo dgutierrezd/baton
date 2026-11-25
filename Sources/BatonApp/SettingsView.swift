@@ -7,11 +7,20 @@ struct SettingsView: View {
     @AppStorage(Pref.orgs) private var orgs = "quilthealth"
     @AppStorage(Pref.jiraSite) private var jiraSite = Pref.defaultJiraSite
     @AppStorage(Pref.jiraEmail) private var jiraEmail = ""
-    @AppStorage(Pref.morningHour) private var morningHour = 9
+    @AppStorage(Pref.morningHour) private var morningHour = Pref.defaultMorningHour
+    @AppStorage(Pref.startRepo) private var startRepo = Pref.defaultStartRepo
+    @AppStorage(Pref.branchPrefix) private var branchPrefix = ""
+    @AppStorage(Pref.slackThresholdHours) private var slackHours = Pref.defaultSlackThresholdHours
+    @AppStorage(Pref.slackLookbackDays) private var slackDays = Pref.defaultSlackLookbackDays
+    @AppStorage(Pref.slackStandupChannel) private var slackChannel = ""
     @State private var githubToken = ""
     @State private var jiraToken = ""
+    @State private var slackToken = ""
     @State private var hasJiraToken = Keychain.get(Pref.jiraTokenAccount) != nil
     @State private var hasGitHubToken = Keychain.get(Pref.githubTokenAccount) != nil
+    @State private var hasSlackToken = Keychain.get(Pref.slackTokenAccount) != nil
+    @State private var slackResult: (ok: Bool, message: String)?
+    @State private var testingSlack = false
     @State private var saving = false
     @State private var result: (ok: Bool, message: String)?
 
@@ -43,6 +52,52 @@ struct SettingsView: View {
                 Text("Only these appear under My tickets. Tickets to move are always shown.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                TextField("Repository", text: $startRepo, prompt: Text(Pref.defaultStartRepo))
+                TextField("Branch prefix", text: $branchPrefix,
+                          prompt: Text(model.inferredBranchPrefix.map { "\($0) (from your PRs)" } ?? "from your PR branches"))
+            } header: {
+                Text("Start work")
+            } footer: {
+                Text("“Start…” on a ticket creates \(exampleBranch) from the repo's default branch.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                SecureField("User token", text: $slackToken,
+                            prompt: Text(hasSlackToken ? "Saved — paste a new one to replace" : "xoxp-…"))
+                HStack(spacing: 10) {
+                    Button(action: testSlack) {
+                        if testingSlack { ProgressView().controlSize(.small) } else { Text("Test") }
+                    }
+                    .disabled(testingSlack || (!hasSlackToken && slackToken.trimmed.isEmpty))
+                    if hasSlackToken {
+                        Button("Disconnect", role: .destructive, action: disconnectSlack)
+                    }
+                    if let slackResult {
+                        Label(slackResult.message, systemImage: slackResult.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(slackResult.ok ? .green : .red)
+                            .font(.callout)
+                            .textSelection(.enabled)
+                    }
+                }
+                Stepper("Unanswered after \(slackHours) hour\(slackHours == 1 ? "" : "s")", value: $slackHours, in: 1...24)
+                Stepper("Look back \(slackDays) day\(slackDays == 1 ? "" : "s")", value: $slackDays, in: 1...14)
+                TextField("Standup channel", text: $slackChannel, prompt: Text("#standup — leave empty to only copy"))
+                DisclosureGroup("How to connect Slack") {
+                    Text(Self.slackHelp)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Link("Open api.slack.com/apps", destination: URL(string: "https://api.slack.com/apps")!)
+                        .font(.caption)
+                }
+            } header: {
+                Text("Slack")
+            } footer: {
+                Text("Shows DMs and @-mentions you haven't answered. Read-only: Baton never sends, reacts or marks anything read. Posting a standup always asks first.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Morning brief") {
                 Stepper("Notify me after \(morningHour):00", value: $morningHour, in: 5...12)
             }
@@ -60,12 +115,13 @@ struct SettingsView: View {
                             .textSelection(.enabled)
                     }
                 }
-                Text("Tokens are stored in your macOS Keychain. Baton talks only to GitHub and Jira, from this Mac.")
+                Text("Tokens are stored in your macOS Keychain. Baton talks only to GitHub, Jira and Slack, from this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .frame(width: 520)
+        .frame(maxHeight: 820)   // the grouped form scrolls beyond this
         .padding()
     }
 
@@ -74,6 +130,14 @@ struct SettingsView: View {
         jiraSite = jiraSite.trimmed.isEmpty ? Pref.defaultJiraSite : jiraSite.trimmed
         jiraEmail = jiraEmail.trimmed
         orgs = orgs.trimmed
+        startRepo = startRepo.trimmed.isEmpty ? Pref.defaultStartRepo : startRepo.trimmed
+        branchPrefix = StartWork.cleanPrefix(branchPrefix)
+        slackChannel = slackChannel.trimmed
+        if !slackToken.trimmed.isEmpty {
+            Keychain.set(slackToken.trimmed, for: Pref.slackTokenAccount)
+            slackToken = ""
+            hasSlackToken = true
+        }
         if !jiraToken.trimmed.isEmpty {
             Keychain.set(jiraToken.trimmed, for: Pref.jiraTokenAccount)
             jiraToken = ""
@@ -92,6 +156,36 @@ struct SettingsView: View {
             result = jira.ok ? (true, "Saved. \(jira.message)") : (false, "Saved, but Jira isn't working: \(jira.message)")
             saving = false
         }
+    }
+}
+
+extension SettingsView {
+    static let slackHelp = """
+    1. At api.slack.com/apps choose Create New App → From scratch, name it “Baton”, pick your workspace. It stays an internal app — nothing is published.
+    2. OAuth & Permissions → User Token Scopes, add: search:read, im:read, im:history, mpim:read, mpim:history, channels:history, groups:history, users:read, reactions:read — and chat:write only if you want to post your standup.
+    3. Install to Workspace (an admin may need to approve), then copy the User OAuth Token (xoxp-…) and paste it above.
+    """
+
+    private var exampleBranch: String {
+        StartWork.branchName(prefix: Pref.branchPrefixValue ?? model.inferredBranchPrefix ?? "you", key: "QL-123",
+                             summary: "short summary")
+    }
+
+    private func testSlack() {
+        let pasted = slackToken.trimmed.isEmpty ? nil : slackToken.trimmed
+        testingSlack = true
+        slackResult = nil
+        Task {
+            slackResult = await model.testSlack(token: pasted)
+            testingSlack = false
+        }
+    }
+
+    private func disconnectSlack() {
+        Keychain.delete(Pref.slackTokenAccount)
+        hasSlackToken = false
+        slackResult = nil
+        model.reconfigure()
     }
 }
 

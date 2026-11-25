@@ -1,0 +1,4 @@
+{"ok":true,"has_more":false,"messages":[
+ {"type":"message","user":"UPRI","ts":"1794975000.000600","thread_ts":"1794970000.000100","text":"<@UME> can you confirm the deploy window?"},
+ {"type":"message","user":"UME","ts":"1794976000.000100","thread_ts":"1794970000.000100","text":"Yes, 4pm works"}
+]}

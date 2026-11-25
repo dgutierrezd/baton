@@ -37,6 +37,7 @@ public struct PlanItem: Identifiable, Sendable, Equatable {
         case work                       // a Jira issue assigned to you
         case move(to: JiraIssue.Category)  // ticket status is behind the code
         case waiting                    // your PR is waiting on reviewers
+        case slack                      // a Slack message that looks unanswered
     }
 
     public let kind: Kind
@@ -44,16 +45,19 @@ public struct PlanItem: Identifiable, Sendable, Equatable {
     public let issue: JiraIssue?
     /// When the clock started (for "waiting 2d").
     public let since: Date
+    public var slack: SlackItem? = nil
 
     public var id: String {
         switch kind {
         case .move: "move:\(issue?.key ?? "")"
         case .work: "work:\(issue?.key ?? "")"
+        case .slack: "slack:\(slack?.id ?? "")"
         default: "\(kind):\(pr?.id ?? issue?.key ?? "")"
         }
     }
 
     public var title: String {
+        if let slack { return "\(slack.fromName) · \(slack.placeLabel)" }
         if let pr, !isIssueFirst { return pr.title }
         return issue.map { "\($0.key) \($0.summary)" } ?? pr?.title ?? ""
     }
@@ -73,11 +77,13 @@ public struct Plan: Sendable, Equatable {
     public var move: [PlanItem] = []
     /// Your PRs waiting on other people.
     public var waiting: [PlanItem] = []
+    /// Keys of tickets in "My tickets" you can start a branch for: To Do, or In Progress with no open PR.
+    public var startable: Set<String> = []
 
     public init() {}
 
-    /// People you're holding up: review requests + re-reviews.
-    public var blockingCount: Int { now.filter { $0.kind == .review || $0.kind == .reReview }.count }
+    /// People you're holding up: review requests, re-reviews and unanswered Slack messages.
+    public var blockingCount: Int { now.filter { $0.kind == .review || $0.kind == .reReview || $0.kind == .slack }.count }
 
     public var summary: String {
         var parts: [String] = []
@@ -122,7 +128,7 @@ public enum Planner {
 
     public static func build(github: GitHubSnapshot, myIssues: [JiraIssue], linkedIssues: [String: JiraIssue],
                              projects: Set<String> = [], jiraStatuses: JiraStatusFilter = .default,
-                             now: Date = Date()) -> Plan {
+                             slack: [SlackItem] = [], now: Date = Date()) -> Plan {
         var plan = Plan()
         func issue(for pr: PullRequest) -> JiraIssue? {
             JiraKeys.find(in: pr, projects: projects).lazy.compactMap { key in
@@ -143,6 +149,9 @@ public enum Planner {
         let reviews = github.reviewRequested.map { PlanItem(kind: .review, pr: $0, issue: issue(for: $0), since: $0.createdAt) }
             + github.reReview.map { PlanItem(kind: .reReview, pr: $0, issue: issue(for: $0), since: $0.updatedAt) }
         plan.now += reviews.sorted { $0.since < $1.since }
+        // Then people waiting on a reply in Slack, oldest first.
+        plan.now += slack.sorted { $0.date < $1.date }
+            .map { PlanItem(kind: .slack, pr: nil, issue: nil, since: $0.date, slack: $0) }
 
         // Waiting on others: your non-draft PRs with no decision yet and nothing for you to fix.
         for pr in mine where !pr.isReadyToMerge && fixReason(pr) == nil {
@@ -157,6 +166,11 @@ public enum Planner {
         let inProgress = open.filter { $0.category == .inProgress }.sorted(by: rank)
         let todo = open.filter { $0.category == .todo }.sorted(by: rank).prefix(todoLimit)
         plan.later = (inProgress + todo).map { PlanItem(kind: .work, pr: nil, issue: $0, since: $0.updated ?? now) }
+        // Start work: any to-do, or an In Progress ticket with no open PR yet (drafts count as open).
+        let openPRKeys = Set(github.mine.flatMap { JiraKeys.find(in: $0, projects: projects) })
+        plan.startable = Set((inProgress + todo).filter {
+            $0.category == .todo || (!StartWork.offersMove($0) && !openPRKeys.contains($0.key))
+        }.map(\.key))
 
         // Move: the code moved but the ticket didn't.
         var moved = Set<String>()

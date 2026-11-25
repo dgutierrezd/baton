@@ -6,7 +6,8 @@ import SwiftUI
 ///
 /// Keyboard: ↑/↓ select a row, ⏎ opens it, ⌘⏎ runs its primary action (Merge still asks to confirm;
 /// Move only opens the ticket — a status change always needs a menu choice). With nothing selected,
-/// ⏎ and ⌘⏎ act on the Up next card. Esc clears the selection.
+/// ⏎ and ⌘⏎ act on the Up next card. Esc clears the selection. While a sheet (Start, Standup) is open it
+/// replaces the list, and the keys belong to the sheet.
 public struct PlanView: View {
     let state: PlanState
     let actions: PlanActions
@@ -48,15 +49,15 @@ public struct PlanView: View {
             .focusable()
             .focusEffectDisabled()
             .focused($focused)
-            .onKeyPress(.downArrow) { moveSelection(by: 1) }
-            .onKeyPress(.upArrow) { moveSelection(by: -1) }
+            .onKeyPress(.downArrow) { state.hasPanel ? .ignored : moveSelection(by: 1) }
+            .onKeyPress(.upArrow) { state.hasPanel ? .ignored : moveSelection(by: -1) }
             .onKeyPress(keys: [.return]) { press in
-                guard let item = keyboardTarget else { return .ignored }
-                if press.modifiers.contains(.command) { performPrimary(item) } else { actions.open(item.primaryURL) }
+                guard !state.hasPanel, let item = keyboardTarget else { return .ignored }
+                if press.modifiers.contains(.command) { performPrimary(item) } else { item.open(with: actions) }
                 return .handled
             }
             .onKeyPress(.escape) {
-                guard selection != nil else { return .ignored }
+                guard !state.hasPanel, selection != nil else { return .ignored }
                 selection = nil
                 return .handled
             }
@@ -84,7 +85,7 @@ public struct PlanView: View {
             if let message = state.actionMessage {
                 ActionMessageBar(message: message, dismiss: actions.clearMessage)
             }
-            if showsContent, let next = state.plan.next {
+            if showsContent, !state.hasPanel, let next = state.plan.next {
                 NextUpCard(item: next, state: state, actions: actions, requestMerge: { mergeCandidate = $0 })
                     .padding(.horizontal, 12)
                     .padding(.top, state.actionMessage == nil ? 0 : 12)
@@ -95,7 +96,13 @@ public struct PlanView: View {
     }
 
     @ViewBuilder private var list: some View {
-        if staticList {
+        if let draft = state.startWork {
+            StartWorkPanel(draft: draft, actions: actions)
+                .id(draft.issue.key)
+        } else if let draft = state.standup {
+            StandupPanel(draft: draft, actions: actions)
+                .id(draft.text == nil ? "loading" : "ready")
+        } else if staticList {
             // Snapshot rendering: ImageRenderer can't draw NSScrollView content.
             listContent
         } else {
@@ -129,9 +136,12 @@ public struct PlanView: View {
         let inFlight = tickets.filter { $0.issue?.category != .todo }
         let todo = tickets.filter { $0.issue?.category == .todo }
         let split = !inFlight.isEmpty && !todo.isEmpty
+        let work = state.plan.now.filter { $0.kind != .slack }
+        let slack = state.plan.now.filter { $0.kind == .slack }
+        let nowGroups: [SectionSpec.Group] = [.init(items: work), .init(title: "Unanswered in Slack", items: slack)]
         return [
             SectionSpec(id: "now", title: "Do now", subtitle: "Others are waiting, or it's ready to ship",
-                        symbol: "bolt.fill", tint: .orange, groups: [.init(items: state.plan.now)]),
+                        symbol: "bolt.fill", tint: .orange, groups: nowGroups.filter { !$0.items.isEmpty }),
             SectionSpec(id: "later", title: "My tickets", subtitle: state.jiraStatusesSubtitle,
                         symbol: "ticket", tint: .indigo,
                         groups: split ? [.init(title: "In Progress", items: inFlight), .init(title: "To Do", items: todo)]
@@ -174,13 +184,22 @@ public struct PlanView: View {
         return .handled
     }
 
-    /// ⌘⏎: Merge asks to confirm; reviews open the diff; everything else (including Move) just opens.
+    /// ⌘⏎: Merge asks to confirm; Start opens its sheet; reviews open the diff; Slack opens the message;
+    /// everything else (including Move) just opens.
     private func performPrimary(_ item: PlanItem) {
-        if item.kind == .merge, let pr = item.pr { mergeCandidate = pr } else { actions.open(item.primaryActionURL) }
+        if item.kind == .merge, let pr = item.pr {
+            mergeCandidate = pr
+        } else if item.startIsPrimary(in: state.plan), let issue = item.issue {
+            actions.prepareStart(issue)
+        } else if let slack = item.slack {
+            actions.openSlack(slack)
+        } else {
+            actions.open(item.primaryActionURL)
+        }
     }
 
     @ViewBuilder private var banners: some View {
-        let hasBanner = state.githubError != nil || state.jiraError != nil || !state.jiraConfigured
+        let hasBanner = state.githubError != nil || state.jiraError != nil || !state.jiraConfigured || state.slackError != nil
         if hasBanner {
             VStack(spacing: 8) {
                 if let e = state.githubError {
@@ -190,6 +209,10 @@ public struct PlanView: View {
                 if let e = state.jiraError {
                     Banner(style: .error, symbol: "exclamationmark.triangle.fill", title: "Jira didn't load",
                            message: e, actionTitle: "Retry", action: actions.refresh)
+                }
+                if let e = state.slackError {
+                    Banner(style: .error, symbol: "exclamationmark.triangle.fill", title: "Slack didn't load",
+                           message: e, actionTitle: "Settings…", action: actions.openSettings)
                 }
                 if !state.jiraConfigured {
                     Banner(style: .info, symbol: "link", title: "Connect Jira",
@@ -255,11 +278,11 @@ struct NextUpCard: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(item.tint.opacity(0.2)))
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { hovering = $0 }
-        .onTapGesture { actions.open(item.primaryURL) }
+        .onTapGesture { item.open(with: actions) }
         .help("Open \(item.openTargetName) (⏎) · primary action ⌘⏎")
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Up next: \(item.headline). \(item.displayTitle)")
-        .accessibilityAction { actions.open(item.primaryURL) }
+        .accessibilityAction { item.open(with: actions) }
     }
 
     private var headline: Text {
@@ -283,6 +306,18 @@ struct NextUpCard: View {
         case .review, .reReview:
             Button("Review") { actions.open(item.primaryActionURL) }
                 .help("Open the changes (⌘⏎)")
+        case .slack:
+            if let slack = item.slack {
+                Button("Open in Slack") { actions.openSlack(slack) }
+                    .help("Open the message in Slack (⌘⏎)")
+            }
+        case .work where item.startIsPrimary(in: state.plan):
+            if let issue = item.issue {
+                Button("Start…") { actions.prepareStart(issue) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.indigo)
+                    .help("Create a branch for \(issue.key) (you confirm first, ⌘⏎)")
+            }
         case .fix, .work, .waiting:
             Button("Open") { actions.open(item.primaryURL) }
                 .help("Open \(item.openTargetName)")
@@ -315,8 +350,8 @@ struct PlanHeader: View {
                         .foregroundStyle(.orange)
                         .padding(.horizontal, 8).padding(.vertical, 2)
                         .background(.orange.opacity(0.14), in: Capsule())
-                        .help("Review requests holding up teammates")
-                        .accessibilityLabel("\(blocking) review\(blocking == 1 ? "" : "s") waiting on you")
+                        .help("Reviews and Slack messages holding up teammates")
+                        .accessibilityLabel("\(blocking) review\(blocking == 1 ? "" : "s") or message\(blocking == 1 ? "" : "s") waiting on you")
                 }
             }
             Text(state.isFirstLoad ? "Loading your day…" : state.isAllClear ? "All clear" : state.plan.summary)
@@ -360,6 +395,9 @@ struct PlanFooter: View {
 
             Spacer()
 
+            FooterTextButton(symbol: "text.bubble", title: "Standup", label: "Write your standup from what you did",
+                             action: actions.openStandup)
+                .disabled(state.lastRefresh == nil || state.standup != nil)
             FooterIconButton(symbol: "arrow.clockwise", label: "Refresh", action: actions.refresh)
                 .keyboardShortcut("r")
                 .disabled(state.refreshing)
@@ -370,6 +408,31 @@ struct PlanFooter: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+}
+
+private struct FooterTextButton: View {
+    let symbol: String
+    let title: String
+    let label: String
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering && enabled ? 0.08 : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(enabled ? .secondary : .tertiary)
+        .onHover { hovering = $0 }
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 

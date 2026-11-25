@@ -1,0 +1,7 @@
+{"ok":true,"channels":[
+ {"id":"D0000ANA","is_im":true,"user":"UANA","created":1790000000,"updated":1794990000000,"priority":0.1},
+ {"id":"D0000BOT","is_im":true,"user":"USLACKBOT","created":1700000000},
+ {"id":"G0000GRP","is_mpim":true,"name":"mpdm-ana--lee--me-1","created":1791000000,"updated":1794980000000},
+ {"id":"D0000OLD","is_im":true,"user":"UGONE","is_user_deleted":true,"created":1780000000},
+ {"id":"D0000LEE","is_im":true,"user":"ULEE","created":1792000000,"priority":0.5}
+],"response_metadata":{"next_cursor":""}}

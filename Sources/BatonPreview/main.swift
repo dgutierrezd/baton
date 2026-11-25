@@ -46,6 +46,29 @@ let scenarios: [Scenario] = [
         s.jiraStatusesAreDefault = false
         return s
     }()),
+    Scenario(name: "slack-only", state: loaded(SampleData.slackOnly)),
+    Scenario(name: "start-sheet", state: {
+        var s = loaded(SampleData.medium)
+        s.startWork = SampleData.startDraft
+        return s
+    }(), screen: roomy),
+    Scenario(name: "start-sheet-loading", state: {
+        var s = loaded(SampleData.medium)
+        s.startWork = SampleData.startDraft
+        s.startWork?.base = nil
+        s.startWork?.branch = "sam/acme 331"
+        return s
+    }(), screen: roomy),
+    Scenario(name: "standup-sheet", state: {
+        var s = loaded(SampleData.medium)
+        s.standup = SampleData.standupDraft
+        return s
+    }(), screen: roomy),
+    Scenario(name: "start-done", state: {
+        var s = loaded(SampleData.medium)
+        s.actionMessage = "Created sam/acme-331-investigate-slow-cold-start-on from main. ACME-331 → In Progress. Copied the git switch command; paste it in Terminal."
+        return s
+    }(), screen: roomy),
     Scenario(name: "empty", state: PlanState(lastRefresh: now.addingTimeInterval(-300), now: now)),
     Scenario(name: "loading", state: PlanState(refreshing: true, now: now)),
     Scenario(name: "errors", state: PlanState(

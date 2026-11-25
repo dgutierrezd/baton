@@ -1,0 +1,7 @@
+{"ok":true,"query":"<@UME>","messages":{"total":5,"matches":[
+ {"type":"message","user":"UJO","ts":"1794999000.000800","text":"<@UME> quick one","permalink":"https://acme-example.slack.com/archives/C0000DES/p1794999000000800","channel":{"id":"C0000DES","name":"design-crit","is_channel":true}},
+ {"type":"message","user":"UANA","ts":"1794982000.000100","text":"hey <@UME>","permalink":"https://acme-example.slack.com/archives/D0000ANA/p1794982000000100","channel":{"id":"D0000ANA","name":"UANA","is_im":true}},
+ {"type":"message","user":"UJO","ts":"1794978000.000500","text":"<@UME> does the empty state work on mobile?","permalink":"https://acme-example.slack.com/archives/C0000DES/p1794978000000500","channel":{"id":"C0000DES","name":"design-crit","is_channel":true}},
+ {"type":"message","user":"UPRI","ts":"1794975000.000600","text":"<@UME> can you confirm the deploy window?","permalink":"https://acme-example.slack.com/archives/C0000REL/p1794975000000600?thread_ts=1794970000.000100&cid=C0000REL","channel":{"id":"C0000REL","name":"releases","is_private":true}},
+ {"type":"message","user":"UME","ts":"1794974000.000700","text":"note to self <@UME>","permalink":"https://acme-example.slack.com/archives/C0000DES/p1794974000000700","channel":{"id":"C0000DES","name":"design-crit"}}
+]}}

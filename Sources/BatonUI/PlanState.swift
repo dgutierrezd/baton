@@ -14,17 +14,27 @@ public struct PlanState {
     public var transitions: [String: [JiraTransition]]
     /// True when "My tickets" uses the default statuses (To Do + In Progress) rather than a chosen set.
     public var jiraStatusesAreDefault: Bool
+    public var slackError: String?
+    /// The Start sheet, while open.
+    public var startWork: StartWorkDraft?
+    /// The Standup sheet, while open.
+    public var standup: StandupDraft?
     /// Reference time for ages (injectable for previews).
     public var now: Date
 
     public init(plan: Plan = Plan(), lastRefresh: Date? = nil, refreshing: Bool = false, githubError: String? = nil,
                 jiraError: String? = nil, jiraConfigured: Bool = true, actionMessage: String? = nil,
-                transitions: [String: [JiraTransition]] = [:], jiraStatusesAreDefault: Bool = true, now: Date = Date()) {
+                transitions: [String: [JiraTransition]] = [:], jiraStatusesAreDefault: Bool = true,
+                slackError: String? = nil, startWork: StartWorkDraft? = nil, standup: StandupDraft? = nil, now: Date = Date()) {
         self.plan = plan; self.lastRefresh = lastRefresh; self.refreshing = refreshing
         self.githubError = githubError; self.jiraError = jiraError; self.jiraConfigured = jiraConfigured
         self.actionMessage = actionMessage; self.transitions = transitions
-        self.jiraStatusesAreDefault = jiraStatusesAreDefault; self.now = now
+        self.jiraStatusesAreDefault = jiraStatusesAreDefault; self.slackError = slackError
+        self.startWork = startWork; self.standup = standup; self.now = now
     }
+
+    /// A sheet (Start or Standup) replaces the list while open.
+    public var hasPanel: Bool { startWork != nil || standup != nil }
 
     /// Nothing loaded yet and nothing failed: show the skeleton.
     public var isFirstLoad: Bool { lastRefresh == nil && githubError == nil }
@@ -34,8 +44,8 @@ public struct PlanState {
     public var isAllClear: Bool { lastRefresh != nil && githubError == nil && plan == Plan() }
 }
 
-/// What the popover can ask the app to do. Merge and move only fire after an explicit click
-/// (and, for merge, a confirmation dialog) in the UI.
+/// What the popover can ask the app to do. Merge, move, start and post only fire after an explicit click
+/// (and a confirmation: a dialog for merge and Slack posts, the sheet's button for Start) in the UI.
 @MainActor
 public struct PlanActions {
     public var refresh: () -> Void
@@ -46,13 +56,34 @@ public struct PlanActions {
     public var clearMessage: () -> Void
     public var openSettings: () -> Void
     public var quit: () -> Void
+    /// Opens the Start sheet for a ticket (nothing is created yet).
+    public var prepareStart: (JiraIssue) -> Void
+    /// Creates the branch (and moves the ticket) as confirmed in the Start sheet.
+    public var startWork: (StartWorkRequest) -> Void
+    public var openStandup: () -> Void
+    public var copyStandup: (String) -> Void
+    /// Posts the (edited) standup to the Slack channel from Settings, after the confirmation dialog.
+    public var postStandup: (String) -> Void
+    /// Closes the Start / Standup sheet.
+    public var closePanel: () -> Void
+    public var openSlack: (SlackItem) -> Void
+    public var snoozeSlack: (SlackItem) -> Void
+    public var markSlackHandled: (SlackItem) -> Void
 
     public init(refresh: @escaping () -> Void, merge: @escaping (PullRequest) -> Void,
                 loadTransitions: @escaping (JiraIssue) -> Void, move: @escaping (JiraIssue, JiraTransition) -> Void,
                 open: @escaping (URL) -> Void, clearMessage: @escaping () -> Void,
-                openSettings: @escaping () -> Void, quit: @escaping () -> Void) {
+                openSettings: @escaping () -> Void, quit: @escaping () -> Void,
+                prepareStart: @escaping (JiraIssue) -> Void = { _ in }, startWork: @escaping (StartWorkRequest) -> Void = { _ in },
+                openStandup: @escaping () -> Void = {}, copyStandup: @escaping (String) -> Void = { _ in },
+                postStandup: @escaping (String) -> Void = { _ in }, closePanel: @escaping () -> Void = {},
+                openSlack: @escaping (SlackItem) -> Void = { _ in }, snoozeSlack: @escaping (SlackItem) -> Void = { _ in },
+                markSlackHandled: @escaping (SlackItem) -> Void = { _ in }) {
         self.refresh = refresh; self.merge = merge; self.loadTransitions = loadTransitions; self.move = move
         self.open = open; self.clearMessage = clearMessage; self.openSettings = openSettings; self.quit = quit
+        self.prepareStart = prepareStart; self.startWork = startWork; self.openStandup = openStandup
+        self.copyStandup = copyStandup; self.postStandup = postStandup; self.closePanel = closePanel
+        self.openSlack = openSlack; self.snoozeSlack = snoozeSlack; self.markSlackHandled = markSlackHandled
     }
 
     /// Does nothing; for previews.

@@ -28,9 +28,24 @@ public enum SampleData {
                   due: dueInDays.map { now.addingTimeInterval($0 * 86_400) })
     }
 
-    public static func plan(_ github: GitHubSnapshot, mine: [JiraIssue], linked: [JiraIssue]) -> Plan {
+    public static func plan(_ github: GitHubSnapshot, mine: [JiraIssue], linked: [JiraIssue], slack: [SlackItem] = []) -> Plan {
         Planner.build(github: github, myIssues: mine, linkedIssues: Dictionary(uniqueKeysWithValues: linked.map { ($0.key, $0) }),
-                      projects: ["ACME"], now: now)
+                      projects: ["ACME"], slack: slack, now: now)
+    }
+
+    static func message(_ channel: String, hours: Double, _ place: SlackItem.Place, from name: String, _ text: String) -> SlackItem {
+        SlackItem(channelId: channel, ts: String(format: "%.6f", ago(hours).timeIntervalSince1970), teamId: "T0000ACME",
+                  place: place, from: "U\(name.uppercased())", fromName: name, text: text)
+    }
+
+    /// Unanswered Slack messages (fake people, fake text).
+    public static var slack: [SlackItem] {
+        [
+            message("D0000PRI", hours: 5, .dm, from: "Priya", "Could you look over the rollout plan before 3? Mostly the rollback step."),
+            message("C0000DES", hours: 26, .mention(channel: "design-crit"), from: "Jonas",
+                    "@you does the new empty state work on the small phone layout, or should we drop the illustration?"),
+            message("G0000GRP", hours: 3, .groupDM, from: "Lee", "Are we still on for the demo tomorrow? I can drive if you share the build."),
+        ]
     }
 
     /// ~25 items across all four sections.
@@ -63,7 +78,7 @@ public enum SampleData {
                 pr(1344, "fix: pagination off-by-one", key: 276, mergedHoursAgo: 44),
                 pr(1339, "chore: rotate API keys", key: 270, mergedHoursAgo: 70),
             ])
-        return plan(github, mine: realStatusMix, linked: longLinked)
+        return plan(github, mine: realStatusMix, linked: longLinked, slack: slack)
     }
 
     /// The real shape of the user's open Jira issues (fake titles): 17 In Review, 4 In Progress and
@@ -109,7 +124,7 @@ public enum SampleData {
                 pr(1371, "feat: bulk archive projects", hours: 75),
             ],
             mergedRecently: [pr(1350, "feat: dark mode for charts", key: 280, mergedHoursAgo: 20)])
-        return plan(github, mine: realStatusMix, linked: longLinked)
+        return plan(github, mine: realStatusMix, linked: longLinked, slack: Array(slack.prefix(2)))
     }
 
     /// Three items.
@@ -121,5 +136,37 @@ public enum SampleData {
         let mine = [issue(320, "Settings page: notification preferences", status: "In Progress", category: .inProgress, hours: 24)]
         let linked = [issue(311, "Command palette shortcuts", status: "In Review", category: .inProgress)]
         return plan(github, mine: mine, linked: linked)
+    }
+
+    /// Only Slack and tickets: what a non-developer might see (no PRs).
+    public static var slackOnly: Plan {
+        let mine = [
+            issue(331, "Draft the Q1 onboarding email sequence", status: "To Do", priority: "High", hours: 20),
+            issue(320, "Update the help-center article on exports", status: "In Progress", category: .inProgress, hours: 24),
+        ]
+        return plan(GitHubSnapshot(viewer: "me"), mine: mine, linked: [], slack: slack)
+    }
+
+    /// The Start sheet for the first startable to-do.
+    public static var startDraft: StartWorkDraft {
+        let i = issue(331, "Investigate slow cold start on the reports page", status: "Ready for Dev Review", priority: "Highest")
+        return StartWorkDraft(issue: i, branch: StartWork.branchName(prefix: "sam", key: i.key, summary: i.summary),
+                              repo: "acme/web", base: "main", offerMove: true)
+    }
+
+    /// The Standup sheet, built by the real `Standup.build` from fake activity.
+    public static var standupDraft: StandupDraft {
+        let github = GitHubSnapshot(
+            viewer: "me",
+            reviewRequested: [pr(1377, "feat: export reports as CSV", key: 305, author: "ana", hours: 50)],
+            mine: [pr(1412, "feat: add keyboard shortcuts to the command palette", key: 311, hours: 4, review: .approved),
+                   pr(1399, "refactor: split the billing service", key: 298, repo: "acme/api", hours: 18, checks: .failing),
+                   pr(1371, "feat: bulk archive projects", hours: 75)],
+            mergedRecently: [pr(1350, "feat: dark mode for charts", key: 280, mergedHoursAgo: 20)],
+            reviewedRecently: [ReviewedPR(pr: pr(1360, "feat: onboarding checklist", author: "lee"), reviewedAt: ago(22))])
+        let p = plan(github, mine: realStatusMix, linked: longLinked)
+        let text = Standup.build(github: github, plan: p, moved: [issue(276, "Pagination skips the last row", status: "Done", category: .done)],
+                                 projects: ["ACME"], now: now).text
+        return StandupDraft(text: text, heading: "Since yesterday", slackChannel: "#standup")
     }
 }

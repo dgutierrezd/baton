@@ -1,0 +1,131 @@
+import Foundation
+
+/// Starting work on a ticket: the branch name, the branch prefix you use, and the Jira transition to In Progress.
+public enum StartWork {
+    /// Branch names are kept to about this many characters (the summary slug is cut at a word boundary).
+    public static let maxBranchLength = 50
+
+    /// "Fix: Center's “Journey” page (v2)" → "fix-centers-journey-page-v2". Only a–z, 0–9 and single dashes.
+    public static func slug(_ text: String) -> String {
+        let folded = text.replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "’", with: "")
+            .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased()
+        var out = ""
+        var pendingDash = false
+        for ch in folded.unicodeScalars {
+            if ("a"..."z").contains(ch) || ("0"..."9").contains(ch) {
+                if pendingDash && !out.isEmpty { out.append("-") }
+                out.unicodeScalars.append(ch)
+                pendingDash = false
+            } else {
+                pendingDash = true
+            }
+        }
+        return out
+    }
+
+    /// `<prefix>/ql-2043-continue-records-request`, at most `maxLength` characters (whole words only).
+    public static func branchName(prefix: String, key: String, summary: String, maxLength: Int = maxBranchLength) -> String {
+        let p = cleanPrefix(prefix)
+        var name = (p.isEmpty ? "" : p + "/") + slug(key)
+        for word in slug(summary).split(separator: "-") {
+            let candidate = name + "-" + word
+            if candidate.count > maxLength { break }
+            name = candidate
+        }
+        return name
+    }
+
+    /// A prefix as typed in Settings: no surrounding spaces or slashes, only characters git allows.
+    public static func cleanPrefix(_ prefix: String) -> String {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+        let kept = String(String.UnicodeScalarView(prefix.unicodeScalars.filter(allowed.contains)))
+        return kept.trimmingCharacters(in: CharacterSet(charactersIn: ".-"))
+    }
+
+    /// Why git would reject the name (a short, user-facing reason), or nil when it's fine.
+    public static func branchNameProblem(_ name: String) -> String? {
+        if name.isEmpty { return "Enter a branch name." }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-")
+        if !name.unicodeScalars.allSatisfy(allowed.contains) { return "Use letters, numbers, dashes, dots and slashes only." }
+        if name.contains("..") || name.contains("//") || name.contains("/.") { return "That isn't a valid git branch name." }
+        if name.hasPrefix("/") || name.hasPrefix("-") || name.hasPrefix(".") || name.hasSuffix("/") || name.hasSuffix(".")
+            || name.hasSuffix(".lock") { return "That isn't a valid git branch name." }
+        if name.count > 200 { return "That name is too long." }
+        return nil
+    }
+
+    /// "owner/name".
+    public static func isValidRepo(_ repo: String) -> Bool {
+        let parts = repo.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 2 && parts.allSatisfy { !$0.isEmpty && !$0.contains(" ") }
+    }
+
+    /// The most common segment before "/" in your branch names (ties go to the most recent), else `fallback`.
+    public static func inferPrefix(branches: [String], fallback: String) -> String {
+        var counts: [String: Int] = [:]
+        var order: [String] = []
+        for branch in branches {
+            let parts = branch.split(separator: "/", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let segment = String(parts[0])
+            if counts[segment] == nil { order.append(segment) }
+            counts[segment, default: 0] += 1
+        }
+        return order.max { counts[$0, default: 0] < counts[$1, default: 0] } ?? fallback
+    }
+
+    /// From your open and recently merged PRs; falls back to your GitHub login.
+    public static func inferPrefix(_ github: GitHubSnapshot) -> String {
+        let prs = (github.mine + github.mergedRecently).sorted { $0.createdAt > $1.createdAt }
+        return inferPrefix(branches: prs.map(\.branch), fallback: github.viewer)
+    }
+
+    /// The transition into a status named "In Progress"; otherwise the first in-progress-category transition
+    /// that isn't a review step. Nil when the workflow has neither.
+    public static func inProgressTransition(_ transitions: [JiraTransition]) -> JiraTransition? {
+        if let exact = transitions.first(where: { normalize($0.toStatus) == JiraStatusFilter.inProgressName }) { return exact }
+        return transitions.first { t in
+            t.toCategory == .inProgress && ![t.name, t.toStatus].contains { normalize($0).contains("review") }
+        }
+    }
+
+    /// Already "In Progress": starting only creates the branch.
+    public static func offersMove(_ issue: JiraIssue) -> Bool {
+        normalize(issue.status) != JiraStatusFilter.inProgressName
+    }
+
+    public static func checkoutCommand(branch: String) -> String { "git fetch origin && git switch \(branch)" }
+
+    static func normalize(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+}
+
+/// What the Start sheet shows before you confirm.
+public struct StartWorkDraft: Sendable, Equatable {
+    public var issue: JiraIssue
+    public var branch: String
+    public var repo: String
+    /// The repo's default branch, once fetched.
+    public var base: String?
+    public var baseError: String?
+    /// Show "Move to In Progress" (Jira is connected and the ticket isn't already In Progress).
+    public var offerMove: Bool
+
+    public init(issue: JiraIssue, branch: String, repo: String, base: String? = nil, baseError: String? = nil, offerMove: Bool) {
+        self.issue = issue; self.branch = branch; self.repo = repo; self.base = base; self.baseError = baseError
+        self.offerMove = offerMove
+    }
+}
+
+/// What you confirmed in the Start sheet.
+public struct StartWorkRequest: Sendable, Equatable {
+    public let issue: JiraIssue
+    public let branch: String
+    public let repo: String
+    public let base: String
+    public let moveToInProgress: Bool
+
+    public init(issue: JiraIssue, branch: String, repo: String, base: String, moveToInProgress: Bool) {
+        self.issue = issue; self.branch = branch; self.repo = repo; self.base = base; self.moveToInProgress = moveToInProgress
+    }
+}

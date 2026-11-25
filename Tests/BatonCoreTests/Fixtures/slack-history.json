@@ -1,0 +1,6 @@
+{"ok":true,"has_more":false,"messages":[
+ {"type":"message","subtype":"bot_message","bot_id":"B0000CAL","ts":"1794985000.000100","text":"Reminder: standup at 10"},
+ {"type":"message","user":"UANA","ts":"1794982000.000100","text":"Can you review <https://example.com/doc|the rollout plan> before Friday?\ncc <@ULEE> &amp; <!here>","reactions":[{"name":"eyes","users":["ULEE"],"count":1}]},
+ {"type":"message","subtype":"channel_join","user":"ULEE","ts":"1794981000.000100","text":"joined"},
+ {"type":"message","user":"UME","ts":"1794970000.000300","text":"Morning!"}
+]}

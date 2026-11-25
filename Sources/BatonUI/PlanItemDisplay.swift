@@ -7,17 +7,21 @@ extension PlanItem {
         switch kind { case .work, .move: true; default: false }
     }
 
+    /// For Slack items this is the message snippet (rows put "Maria · DM · 5h" above it).
     var displayTitle: String {
+        if let slack { return slack.text }
         if showsIssueFirst, let issue { return issue.summary }
         return pr?.title ?? title
     }
 
     var primaryURL: URL {
+        if let slack { return slack.permalink ?? slack.deepLink }
         if showsIssueFirst, let issue { return issue.url }
         return pr?.url ?? issue?.url ?? URL(string: "about:blank")!
     }
 
     var openTargetName: String {
+        if slack != nil { return "the message in Slack" }
         if showsIssueFirst, let issue { return "\(issue.key) in Jira" }
         if let pr { return "\(pr.shortName) on GitHub" }
         return issue.map { "\($0.key) in Jira" } ?? "item"
@@ -40,6 +44,7 @@ extension PlanItem {
         case .work: issue?.category == .todo ? "circle" : "circle.lefthalf.filled"
         case .move: "arrow.right.circle.fill"
         case .waiting: pr?.review == .approved ? "checkmark.circle" : "clock"
+        case .slack: slack?.place == .dm ? "bubble.left.fill" : slack?.place == .groupDM ? "bubble.left.and.bubble.right.fill" : "at"
         }
     }
 
@@ -51,6 +56,7 @@ extension PlanItem {
         case .move: .blue
         case .work: issue?.category == .todo ? .secondary : .indigo
         case .waiting: .secondary
+        case .slack: .purple
         }
     }
 
@@ -65,6 +71,7 @@ extension PlanItem {
         case .move(let target): return "Move \(issue?.key ?? name) to \(target == .done ? "Done" : "In Progress")"
         case .work: return "\(issue?.category == .todo ? "Start" : "Continue") \(issue?.key ?? name)"
         case .waiting: return "Waiting on reviewers for \(name)"
+        case .slack: return "Reply to \(slack?.fromName ?? "a teammate")"
         }
     }
 
@@ -77,8 +84,26 @@ extension PlanItem {
         case .merge: return "approved, checks passed"
         case .move: return pr.map { "\($0.shortName) merged" }
         case .work: return issue?.status
+        case .slack: return slack.map { "\($0.placeLabel) · \(age)" }
         case .fix, .waiting: return nil
         }
+    }
+
+    /// "Maria · DM · 5h" — a Slack row's title line.
+    func slackTitle(now: Date) -> String {
+        guard let slack else { return displayTitle }
+        return "\(slack.fromName) · \(slack.placeLabel) · \(RelativeAge.compact(from: slack.date, to: now))"
+    }
+
+    /// A ticket you can start a branch for from Baton.
+    func canStart(in plan: Plan) -> Bool { kind == .work && issue.map { plan.startable.contains($0.key) } ?? false }
+
+    /// Start is the row's main button for to-dos; for in-progress tickets it's a quieter hover action.
+    func startIsPrimary(in plan: Plan) -> Bool { canStart(in: plan) && issue?.category == .todo }
+
+    /// Clicking the row (or ⏎): Slack messages open in the Slack app, everything else in the browser.
+    @MainActor func open(with actions: PlanActions) {
+        if let slack { actions.openSlack(slack) } else { actions.open(primaryURL) }
     }
 }
 

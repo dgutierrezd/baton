@@ -11,15 +11,25 @@ public struct GitHubSnapshot: Sendable, Equatable {
     public var mine: [PullRequest]
     /// Your PRs merged recently (feeds "done → move the ticket").
     public var mergedRecently: [PullRequest]
+    /// Others' PRs you reviewed since the previous workday (feeds the standup).
+    public var reviewedRecently: [ReviewedPR]
 
     public init(viewer: String, reviewRequested: [PullRequest] = [], reReview: [PullRequest] = [],
-                mine: [PullRequest] = [], mergedRecently: [PullRequest] = []) {
+                mine: [PullRequest] = [], mergedRecently: [PullRequest] = [], reviewedRecently: [ReviewedPR] = []) {
         self.viewer = viewer
         self.reviewRequested = reviewRequested
         self.reReview = reReview
         self.mine = mine
         self.mergedRecently = mergedRecently
+        self.reviewedRecently = reviewedRecently
     }
+}
+
+/// A PR you reviewed, with when your latest review was submitted.
+public struct ReviewedPR: Sendable, Equatable {
+    public let pr: PullRequest
+    public let reviewedAt: Date
+    public init(pr: PullRequest, reviewedAt: Date) { self.pr = pr; self.reviewedAt = reviewedAt }
 }
 
 public struct GitHubClient: Sendable {
@@ -44,9 +54,10 @@ public struct GitHubClient: Sendable {
     }
 
     /// `org:` qualifiers limit every search (repeated qualifiers are OR-ed by GitHub). Empty = everywhere.
-    public static func query(orgs: [String], mergedSince: Date) -> String {
+    /// `reviewedSince` adds the PRs you reviewed since then (for the standup).
+    public static func query(orgs: [String], mergedSince: Date, reviewedSince: Date? = nil) -> String {
         let scope = orgs.map { "org:\($0)" }.joined(separator: " ")
-        let day = ISO8601DateFormatter.string(from: mergedSince, timeZone: .gmt, formatOptions: [.withFullDate])
+        func day(_ date: Date) -> String { ISO8601DateFormatter.string(from: date, timeZone: .gmt, formatOptions: [.withFullDate]) }
         func q(_ s: String) -> String { "\"\(s) \(scope)\"" }
         return """
         query {
@@ -54,7 +65,8 @@ public struct GitHubClient: Sendable {
           reviewRequested: search(query: \(q("is:pr is:open archived:false review-requested:@me")), type: ISSUE, first: 50) { nodes { ...pr } }
           reviewedByMe: search(query: \(q("is:pr is:open archived:false reviewed-by:@me -author:@me")), type: ISSUE, first: 50) { nodes { ...pr } }
           mine: search(query: \(q("is:pr is:open archived:false author:@me")), type: ISSUE, first: 50) { nodes { ...pr } }
-          merged: search(query: \(q("is:pr is:merged author:@me merged:>=\(day)")), type: ISSUE, first: 50) { nodes { ...pr } }
+          merged: search(query: \(q("is:pr is:merged author:@me merged:>=\(day(mergedSince))")), type: ISSUE, first: 50) { nodes { ...pr } }
+          \(reviewedSince.map { "reviewed: search(query: \(q("is:pr reviewed-by:@me -author:@me updated:>=\(day($0))")), type: ISSUE, first: 30) { nodes { ...pr } }" } ?? "")
         }
         fragment pr on PullRequest {
           id number title url isDraft createdAt updatedAt mergedAt body headRefName additions deletions
@@ -67,8 +79,8 @@ public struct GitHubClient: Sendable {
         """
     }
 
-    public func snapshot(orgs: [String], mergedSince: Date) async throws -> GitHubSnapshot {
-        let data = try await post(["query": Self.query(orgs: orgs, mergedSince: mergedSince)])
+    public func snapshot(orgs: [String], mergedSince: Date, reviewedSince: Date? = nil) async throws -> GitHubSnapshot {
+        let data = try await post(["query": Self.query(orgs: orgs, mergedSince: mergedSince, reviewedSince: reviewedSince)])
         return try Self.parseSnapshot(data)
     }
 
@@ -122,8 +134,13 @@ public struct GitHubClient: Sendable {
                   let mine = lastReview(by: viewer, in: node), let head = headCommitDate(node), head > mine else { return nil }
             return pr
         }
+        let reviewed = list("reviewed").compactMap { node -> ReviewedPR? in
+            guard let pr = parsePR(node), pr.author != viewer, let at = lastReview(by: viewer, in: node) else { return nil }
+            return ReviewedPR(pr: pr, reviewedAt: at)
+        }
         return GitHubSnapshot(viewer: viewer, reviewRequested: requested, reReview: reReview,
-                              mine: list("mine").compactMap(parsePR), mergedRecently: list("merged").compactMap(parsePR))
+                              mine: list("mine").compactMap(parsePR), mergedRecently: list("merged").compactMap(parsePR),
+                              reviewedRecently: reviewed)
     }
 
     static func parsePR(_ n: [String: Any]) -> PullRequest? {

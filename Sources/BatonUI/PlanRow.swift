@@ -25,7 +25,7 @@ struct PlanRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 // Only the title shares its line with the actions; metadata gets the full width.
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title)
+                    titleText
                         .font(.body)
                         .foregroundStyle(.primary)
                         .lineLimit(2)
@@ -33,7 +33,7 @@ struct PlanRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isButton)
                         .accessibilityHint("Opens \(openTargetName)")
-                        .accessibilityAction { actions.open(primaryURL) }
+                        .accessibilityAction { item.open(with: actions) }
                     HStack(spacing: 2) {
                         secondaryActions
                             .opacity(hovering ? 1 : 0)
@@ -64,7 +64,7 @@ struct PlanRow: View {
         .contentShape(Rectangle())
         .padding(.horizontal, 6)
         .onHover { hovering = $0 }
-        .onTapGesture { actions.open(primaryURL) }
+        .onTapGesture { item.open(with: actions) }
         .help("Open \(openTargetName)")
         .contextMenu { contextMenu }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -91,13 +91,39 @@ struct PlanRow: View {
                     .help("Open the changes in \(pr.shortName)")
             }
         case .work:
-            if let issue = item.issue { StatusChip(issue: issue) }
+            if let issue = item.issue {
+                if item.startIsPrimary(in: state.plan) {
+                    Button("Start…") { actions.prepareStart(issue) }
+                        .controlSize(.small)
+                        .help("Create a branch for \(issue.key) and move it to In Progress (you confirm first)")
+                } else {
+                    StatusChip(issue: issue)
+                }
+            }
+        case .slack:
+            if let slack = item.slack {
+                Button("Open in Slack") { actions.openSlack(slack) }
+                    .controlSize(.small)
+                    .help("Open the message in Slack")
+            }
         case .fix, .waiting:
             EmptyView()
         }
     }
 
     @ViewBuilder private var secondaryActions: some View {
+        if let slack = item.slack {
+            RowIconButton(symbol: "moon.zzz", label: "Snooze 2 hours") { actions.snoozeSlack(slack) }
+            RowIconButton(symbol: "checkmark", label: "Mark handled") { actions.markSlackHandled(slack) }
+        } else {
+            linkActions
+        }
+    }
+
+    @ViewBuilder private var linkActions: some View {
+        if let issue = item.issue, item.canStart(in: state.plan), !item.startIsPrimary(in: state.plan) {
+            RowIconButton(symbol: "arrow.triangle.branch", label: "Start a branch for \(issue.key)…") { actions.prepareStart(issue) }
+        }
         if let issue = item.issue, item.pr != nil {
             RowIconButton(symbol: "ticket", label: "Open \(issue.key) in Jira") { actions.open(issue.url) }
         }
@@ -105,6 +131,21 @@ struct PlanRow: View {
     }
 
     @ViewBuilder private var contextMenu: some View {
+        if let slack = item.slack {
+            Button("Open in Slack") { actions.openSlack(slack) }
+            Divider()
+            Button("Snooze 2 Hours") { actions.snoozeSlack(slack) }
+            Button("Mark Handled") { actions.markSlackHandled(slack) }
+        } else {
+            linkMenu
+        }
+    }
+
+    @ViewBuilder private var linkMenu: some View {
+        if let issue = item.issue, item.canStart(in: state.plan) {
+            Button("Start \(issue.key)…") { actions.prepareStart(issue) }
+            Divider()
+        }
         if let pr = item.pr {
             Button("Open \(pr.shortName) on GitHub") { actions.open(pr.url) }
         }
@@ -132,12 +173,20 @@ struct PlanRow: View {
     // MARK: Content
 
     private var isIssueFirst: Bool { item.showsIssueFirst }
-    private var title: String { item.displayTitle }
+    private var title: String { item.slack != nil ? item.slackTitle(now: state.now) : item.displayTitle }
+
+    /// Slack rows: the sender stands out, "· DM · 5h" stays quiet.
+    private var titleText: Text {
+        guard let slack = item.slack else { return Text(title) }
+        let rest = " · \(slack.placeLabel) · \(RelativeAge.compact(from: slack.date, to: state.now))"
+        return Text("\(Text(slack.fromName).fontWeight(.medium))\(Text(verbatim: rest).foregroundStyle(.secondary))")
+    }
     private var primaryURL: URL { item.primaryURL }
     private var openTargetName: String { item.openTargetName }
 
     /// "Checks failing · app#702 · QL-3002 In Review · 3d"
     private var metadata: Text {
+        if let slack = item.slack { return Text(slack.text) }
         var parts: [Text] = []
         let age = RelativeAge.compact(from: item.since, to: state.now)
         let pr = item.pr
@@ -164,7 +213,8 @@ struct PlanRow: View {
                 parts.append(Text("\(issue.status) → \(target == .done ? "Done" : "In Progress")"))
                 if let pr { parts.append(Text("via \(pr.shortName)")) }
             } else {
-                // The status itself is the chip on the right.
+                // The status is the chip on the right, unless Start took its place.
+                if item.startIsPrimary(in: state.plan) { parts.append(Text(issue.status)) }
                 if let p = issue.priority, issue.priorityRank < 2 { parts.append(Text(p)) }
                 if let due = issue.due {
                     let label = Text("due \(due.formatted(.dateTime.month(.abbreviated).day()))")
@@ -182,7 +232,7 @@ struct PlanRow: View {
         }
 
         switch item.kind {
-        case .work: break
+        case .work, .slack: break
         case .waiting: parts.append(Text("waiting \(age)"))
         default: parts.append(Text(age))
         }
