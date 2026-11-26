@@ -26,7 +26,7 @@ struct ReplyPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PanelTitle(symbol: "arrowshape.turn.up.left.fill", tint: .purple, title: "Reply to \(state.item.fromName)",
+            PanelTitle(symbol: "arrowshape.turn.up.left", tint: .primary, title: "Reply to \(state.item.fromName)",
                        subtitle: "\(state.item.placeLabel) · \(RelativeAge.compact(from: state.item.date, to: state.now)) ago")
 
             Text(state.item.text)
@@ -34,7 +34,7 @@ struct ReplyPanel: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(3)
                 .padding(.leading, 10)
-                .overlay(alignment: .leading) { Capsule().fill(Color.purple.opacity(0.45)).frame(width: 3) }
+                .overlay(alignment: .leading) { Capsule().fill(Color.primary.opacity(0.15)).frame(width: 3) }
                 .accessibilityLabel("\(state.item.fromName) wrote: \(state.item.text)")
 
             HStack(spacing: 8) {
@@ -50,7 +50,7 @@ struct ReplyPanel: View {
             } else if ready, let first = placeholders.first {
                 Label("Fill in \(first) before sending — Baton won't guess a time for you.", systemImage: "pencil.line")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.primary)
             }
 
             HStack(spacing: 6) {
@@ -66,7 +66,7 @@ struct ReplyPanel: View {
                             Text(revision.title)
                         }
                     }
-                    .controlSize(.small)
+                    .buttonStyle(PillButtonStyle())
                     .disabled(state.phase.isWorking || (revision != .regenerate && trimmed.isEmpty))
                     .keyboardShortcut(revision == .regenerate ? KeyboardShortcut("r") : nil)
                     .help(revision == .regenerate ? "Write a new draft (⌘R)" : "Rewrite it \(revision.title.lowercased()) on your Mac")
@@ -82,7 +82,7 @@ struct ReplyPanel: View {
                     Text("Holding reply")
                 }
                 .menuStyle(.button)
-                .controlSize(.small)
+                .buttonStyle(PillButtonStyle())
                 .fixedSize()
                 .help("“On it — I'll get back to you by …” (no AI)")
             }
@@ -98,13 +98,13 @@ struct ReplyPanel: View {
                         .help(placeholders.isEmpty ? "Post this reply in the thread as you, after a preview" : "Fill in \(placeholders[0]) first")
                 }
                 Button("Copy") { actions.copyText(trimmed) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.purple)
+                    .buttonStyle(PillButtonStyle(prominent: true, large: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!ready)
                     .help("Copy the reply (⏎)")
             }
         }
+        .buttonStyle(PillButtonStyle(large: true))
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: state.generation) { text = state.text }
@@ -137,9 +137,9 @@ struct NudgePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PanelTitle(symbol: "hand.wave.fill", tint: .orange, title: "Nudge reviewers on \(state.facts.shortName)",
+            PanelTitle(symbol: "hand.wave", tint: .primary, title: "Nudge reviewers on \(state.facts.shortName)",
                        subtitle: state.pr.title)
-            ChipRow(title: nil, chips: state.facts.chips, tint: .orange)
+            ChipRow(title: nil, chips: state.facts.chips)
             if !state.facts.reviewers.isEmpty {
                 Text("To: \(state.facts.reviewers.joined(separator: ", "))")
                     .font(.subheadline)
@@ -178,12 +178,12 @@ struct NudgePanel: View {
                     .disabled(!ready || state.alreadyNudged || state.posting)
                     .help(state.alreadyNudged ? "Already nudged today" : "Comment on \(state.facts.shortName) as you, after a preview")
                 Button("Copy") { actions.copyText(trimmed) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.orange)
+                    .buttonStyle(PillButtonStyle(prominent: true, large: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!ready)
             }
         }
+        .buttonStyle(PillButtonStyle(large: true))
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: state.generation) { text = state.text }
@@ -205,29 +205,29 @@ struct WhyPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PanelTitle(symbol: "stethoscope", tint: .red, title: "Why checks failed on \(state.pr.shortName)", subtitle: state.pr.title)
+            PanelTitle(symbol: "stethoscope", tint: .primary, title: "Why checks failed on \(state.pr.shortName)", subtitle: state.pr.title)
 
             switch state.phase {
             case .gathering(let what):
                 SkeletonLines(caption: what)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.035)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.batonWell))
             case .streaming:
                 SkeletonLines(caption: "Reading \(state.lines) log lines on your Mac…")
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.035)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.batonWell))
             case .failed(let message):
                 AIErrorLine(message: message)
             case .done:
                 if let d = state.diagnosis {
                     VStack(alignment: .leading, spacing: 10) {
-                        DiagnosisRow(symbol: "exclamationmark.triangle.fill", tint: .red, title: "Cause", text: d.cause)
+                        DiagnosisRow(symbol: "exclamationmark.triangle.fill", tint: .batonDanger, title: "Cause", text: d.cause)
                         if !d.location.isEmpty {
-                            DiagnosisRow(symbol: "doc.text.magnifyingglass", tint: .blue, title: "Where", text: d.location, mono: true)
+                            DiagnosisRow(symbol: "doc.text.magnifyingglass", tint: .secondary, title: "Where", text: d.location, mono: true)
                         }
-                        DiagnosisRow(symbol: "wrench.and.screwdriver.fill", tint: .green, title: "Suggested fix", text: d.fix)
+                        DiagnosisRow(symbol: "wrench.and.screwdriver", tint: .secondary, title: "Suggested fix", text: d.fix)
                     }
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.035)))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.batonWell))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.batonHairline))
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                 }
             }
@@ -247,12 +247,12 @@ struct WhyPanel: View {
                     Button("Open run") { actions.open(run.url) }
                 }
                 Button("Copy") { state.diagnosis.map { actions.copyText($0.text) } }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
+                    .buttonStyle(PillButtonStyle(prominent: true, large: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(state.diagnosis == nil)
             }
         }
+        .buttonStyle(PillButtonStyle(large: true))
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.easeOut(duration: 0.25), value: state.phase)

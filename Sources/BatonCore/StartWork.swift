@@ -121,6 +121,8 @@ public struct StartWorkDraft: Sendable, Equatable {
     public var offerMove: Bool
     /// On-device ticket check (missing acceptance criteria, repro steps, design link), when it's on.
     public var check: TicketCheckState?
+    /// Your local clone, when "Plan with Claude Code" can run there (nil: not set up or not found).
+    public var claudeFolder: String?
 
     public init(issue: JiraIssue, branch: String, repo: String, base: String? = nil, baseError: String? = nil, offerMove: Bool,
                 check: TicketCheckState? = nil) {
@@ -136,8 +138,57 @@ public struct StartWorkRequest: Sendable, Equatable {
     public let repo: String
     public let base: String
     public let moveToInProgress: Bool
+    /// Open a Claude Code session in this folder, in plan mode, to plan the ticket.
+    public let planInFolder: String?
 
-    public init(issue: JiraIssue, branch: String, repo: String, base: String, moveToInProgress: Bool) {
+    public init(issue: JiraIssue, branch: String, repo: String, base: String, moveToInProgress: Bool, planInFolder: String? = nil) {
         self.issue = issue; self.branch = branch; self.repo = repo; self.base = base; self.moveToInProgress = moveToInProgress
+        self.planInFolder = planInFolder
+    }
+}
+
+/// "Plan with Claude Code" on Start: a new Terminal session in your clone, on the new branch, with Claude Code in
+/// plan mode and a prompt to read the whole ticket (Atlassian MCP) and every design (Figma MCP) before planning.
+/// Plan mode means nothing is changed until you approve the plan in that session.
+public enum ClaudePlan {
+    public static func prompt(issue: JiraIssue, branch: String, base: String) -> String {
+        """
+        Plan the work for Jira ticket \(issue.key): "\(issue.summary)" (\(issue.url.absoluteString)).
+        Branch \(branch) (from \(base)) is checked out for it.
+
+        1. Read the whole ticket with the Atlassian MCP: description, acceptance criteria, comments, attachments, \
+        subtasks and linked issues, plus any Confluence pages they link to.
+        2. Find every Figma link in the ticket, its comments and linked issues. Open each one with the Figma MCP \
+        (get_design_context and get_screenshot) and go through every frame and state: default, empty, loading, error, \
+        and each screen size it shows.
+        3. Explore the code this touches and follow the repo's CLAUDE.md conventions.
+        4. Write a step-by-step implementation plan:
+           - a requirements checklist mapped to the acceptance criteria;
+           - the design details to match (components, copy, spacing, colors/tokens, states);
+           - the files to change and what changes in each;
+           - the tests to add or update;
+           - open questions for the ticket's reporter or designer.
+
+        If the Atlassian or Figma MCP isn't connected, say so at the top of the plan and list what you couldn't check. \
+        Don't change any code until I approve the plan.
+        """
+    }
+
+    /// Single-quotes a value for zsh.
+    static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+    /// The `.command` file Terminal runs: switch to the branch, then start Claude Code in plan mode.
+    public static func script(folder: String, branch: String, promptFile: String, name: String) -> String {
+        """
+        #!/bin/zsh -l
+        # Opened by Baton's Start. Delete any time.
+        cd \(quote(folder)) || { echo "Baton: can't open \(folder)"; exit 1; }
+        clear
+        echo "Baton → \(name): switching to \(branch)…"
+        if ! { git fetch origin --quiet && git switch \(quote(branch)); }; then
+          echo "⚠️  Couldn't switch to \(branch) (uncommitted changes?). Claude will plan from the current branch."
+        fi
+        exec claude --permission-mode plan --name \(quote(name)) "$(cat \(quote(promptFile)))"
+        """
     }
 }

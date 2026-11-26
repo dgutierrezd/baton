@@ -26,6 +26,8 @@ final class AIController {
     @ObservationIgnored private let nudges = NudgeStore(file: NudgeStore.defaultFile)
     /// The Ask Baton window (set by it).
     @ObservationIgnored weak var askPanel: AskPanelController?
+    /// The Clipboard AI panel (set by it).
+    @ObservationIgnored weak var clipboardPanel: ClipboardPanelController?
 
     init(app: BatonModel, model: any TextGenerating = OnDeviceAI.make()) {
         self.app = app

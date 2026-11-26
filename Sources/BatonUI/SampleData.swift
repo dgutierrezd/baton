@@ -150,8 +150,10 @@ public enum SampleData {
     /// The Start sheet for the first startable to-do.
     public static var startDraft: StartWorkDraft {
         let i = issue(331, "Investigate slow cold start on the reports page", status: "Ready for Dev Review", priority: "Highest")
-        return StartWorkDraft(issue: i, branch: StartWork.branchName(prefix: "sam", key: i.key, summary: i.summary),
-                              repo: "acme/web", base: "main", offerMove: true)
+        var d = StartWorkDraft(issue: i, branch: StartWork.branchName(prefix: "sam", key: i.key, summary: i.summary),
+                               repo: "acme/web", base: "main", offerMove: true)
+        d.claudeFolder = "/Users/sam/Documents/web"
+        return d
     }
 
     /// The Standup sheet, built by the real `Standup.build` from fake activity.

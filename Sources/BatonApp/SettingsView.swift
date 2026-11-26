@@ -12,6 +12,9 @@ struct SettingsView: View {
     @AppStorage(Pref.morningHour) private var morningHour = Pref.defaultMorningHour
     @AppStorage(Pref.startRepo) private var startRepo = Pref.defaultStartRepo
     @AppStorage(Pref.branchPrefix) private var branchPrefix = ""
+    @AppStorage(Pref.claudePlanOnStart) private var claudePlanOnStart = true
+    @AppStorage(Pref.launchSplash) private var launchSplash = true
+    @AppStorage(Pref.localRepoPath) private var localRepoPath = ""
     @AppStorage(Pref.slackThresholdHours) private var slackHours = Pref.defaultSlackThresholdHours
     @AppStorage(Pref.slackLookbackDays) private var slackDays = Pref.defaultSlackLookbackDays
     @AppStorage(Pref.slackStandupChannel) private var slackChannel = ""
@@ -24,6 +27,8 @@ struct SettingsView: View {
     @AppStorage(Pref.aiWhy) private var aiWhy = Pref.defaultAIFeature
     @AppStorage(Pref.aiTicketCheck) private var aiTicketCheck = Pref.defaultAIFeature
     @AppStorage(Pref.aiVoice) private var aiVoice = Pref.defaultAIFeature
+    @AppStorage(Pref.aiClipboard) private var aiClipboard = Pref.defaultAIFeature
+    @AppStorage(Pref.clipboardHotKey) private var clipboardHotKey = ClipboardHotKey.shiftCommandV.rawValue
     @AppStorage(Pref.askHotKey) private var askHotKey = Pref.defaultAskHotKey.rawValue
     @State private var githubToken = ""
     @State private var jiraToken = ""
@@ -68,10 +73,20 @@ struct SettingsView: View {
                 TextField("Repository", text: $startRepo, prompt: Text(Pref.defaultStartRepo))
                 TextField("Branch prefix", text: $branchPrefix,
                           prompt: Text(model.inferredBranchPrefix.map { "\($0) (from your PRs)" } ?? "from your PR branches"))
+                Toggle("Plan with Claude Code after Start", isOn: $claudePlanOnStart)
+                if claudePlanOnStart {
+                    TextField("Local folder", text: $localRepoPath,
+                              prompt: Text((Pref.defaultLocalRepoPath as NSString).abbreviatingWithTildeInPath))
+                    if Pref.claudeFolder == nil {
+                        Label("No git repository at \((Pref.localRepoPathValue as NSString).abbreviatingWithTildeInPath)",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout).foregroundStyle(.orange)
+                    }
+                }
             } header: {
                 Text("Start work")
             } footer: {
-                Text("“Start…” on a ticket creates \(exampleBranch) from the repo's default branch.")
+                Text("“Start…” on a ticket creates \(exampleBranch) from the repo's default branch, moves it to In Progress, and opens Terminal in your local folder with Claude Code in plan mode: it reads the ticket through the Atlassian MCP and the designs through the Figma MCP, and nothing changes until you approve its plan.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -134,6 +149,30 @@ struct SettingsView: View {
                               openSystemSettings: {
                                   NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension")!)
                               })
+            Section {
+                Toggle("Clipboard history with AI actions", isOn: $aiClipboard)
+                    .onChange(of: aiClipboard) { model.ai?.clipboardPanel?.applyHotKeyPreference() }
+                if aiClipboard {
+                    Picker("Shortcut", selection: $clipboardHotKey) {
+                        ForEach(ClipboardHotKey.allCases) { key in
+                            Text(key.note.map { "\(key.label)  (\($0))" } ?? key.label).tag(key.rawValue)
+                        }
+                    }
+                    .onChange(of: clipboardHotKey) { model.ai?.clipboardPanel?.applyHotKeyPreference() }
+                }
+                if aiClipboard, let error = model.ai?.clipboardPanel?.hotKeyError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout)
+                }
+            } header: {
+                Text("Clipboard AI")
+            } footer: {
+                Text("Your last 50 copies, searchable, with rewrite, summarize, to-dos, table, explain, reply and translate on your Mac. Copies stay in memory only and are gone when Baton quits; password-manager copies and things that look like keys are skipped. Paste needs Accessibility permission; without it, the text goes to the clipboard for ⌘V.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Welcome") {
+                Toggle("Show the Baton splash when it starts", isOn: $launchSplash)
+                Button("Play the intro again") { IntroWindowController.shared.show(.full) }
+            }
             Section("Morning brief") {
                 Stepper("Notify me after \(morningHour):00", value: $morningHour, in: 5...12)
             }

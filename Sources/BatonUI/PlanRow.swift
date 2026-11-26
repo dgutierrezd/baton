@@ -17,58 +17,71 @@ struct PlanRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: item.symbol)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(item.tint)
-                .frame(width: 18)
+                .frame(width: 16)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 3) {
-                // Only the title shares its line with the actions; metadata gets the full width.
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    titleText
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityHint("Opens \(item.clickTargetName(actions))")
-                        .accessibilityAction { item.click(with: actions) }
-                    HStack(spacing: 2) {
-                        secondaryActions
-                            .opacity(hovering ? 1 : 0)
-                        primaryAction
-                    }
-                    .fixedSize()
-                    // Don't let the controls make the title line taller than the text; they overhang the row padding.
-                    .frame(height: 16)
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                titleText
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Opens \(item.clickTargetName(actions))")
+                    .accessibilityAction { item.click(with: actions) }
                 metadata
-                    .font(.subheadline)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(hovering ? 0.06 : 0))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(isSelected ? 0.35 : 0))
-        )
+        .padding(.vertical, 6)
+        // Actions float over the right edge on hover (or keyboard selection), so titles get the full width.
+        // They stay mounted while hidden: Finish's confirmation and Move's transitions live on them.
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 4) {
+                secondaryActions
+                primaryAction
+            }
+            .fixedSize()
+            .padding(.leading, 10)
+            .padding(.trailing, 8)
+            .frame(maxHeight: .infinity)
+            // A flat tray the row's colour, so the title tucks under it cleanly.
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(rowTint))
+            }
+            .opacity(showsActions ? 1 : 0)
+            .offset(x: showsActions ? 0 : 6)
+            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: showsActions)
+            .allowsHitTesting(showsActions)
+        }
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(rowTint))
+        .overlay(alignment: .leading) {
+            // Keyboard selection: a short accent bar, so the row reads as "here" without a loud fill.
+            Capsule().fill(Color.batonAccent).frame(width: 3, height: 16).padding(.leading, 1)
+                .opacity(isSelected ? 1 : 0)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
         .padding(.horizontal, 6)
         .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .onTapGesture { item.click(with: actions) }
         .help("Open \(item.clickTargetName(actions))")
         .contextMenu { contextMenu }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
+
+    private var showsActions: Bool { hovering || isSelected }
+    private var rowTint: Color { isSelected ? Color.batonAccent.opacity(0.1) : Color.primary.opacity(hovering ? 0.05 : 0) }
 
     // MARK: Actions
 
@@ -76,9 +89,7 @@ struct PlanRow: View {
         switch item.kind {
         case .merge:
             Button("Merge…") { item.pr.map(requestMerge) }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
-                .controlSize(.small)
+                .buttonStyle(PillButtonStyle(prominent: true))
                 .help("Merge \(item.pr?.shortName ?? "") after confirming")
         case .move(let category):
             if let issue = item.issue {
@@ -87,43 +98,41 @@ struct PlanRow: View {
         case .review, .reReview:
             if let pr = item.pr {
                 Button("Review") { actions.open(pr.url.appendingPathComponent("files")) }
-                    .controlSize(.small)
+                    .buttonStyle(PillButtonStyle())
                     .help("Open the changes in \(pr.shortName)")
             }
         case .work:
             if let issue = item.issue {
                 if item.startIsPrimary(in: state.plan) {
                     Button("Start…") { actions.prepareStart(issue) }
-                        .controlSize(.small)
+                        .buttonStyle(PillButtonStyle())
                         .help("Create a branch for \(issue.key) and move it to In Progress (you confirm first)")
                 } else if issue.category == .inProgress {
                     FinishButton(issue: issue, actions: actions)
-                } else {
-                    StatusChip(issue: issue)
                 }
             }
         case .slack:
             if let slack = item.slack {
                 if state.ai.canReply {
                     Button { actions.openReply(slack) } label: { SparkleLabel(title: "Reply…") }
-                        .controlSize(.small)
+                        .buttonStyle(PillButtonStyle())
                         .help("Draft a reply in your voice, on your Mac. Nothing is sent without your confirmation.")
                 } else {
                     Button("Open in Slack") { actions.openSlack(slack) }
-                        .controlSize(.small)
+                        .buttonStyle(PillButtonStyle())
                         .help("Open the message in Slack")
                 }
             }
         case .fix(let reason):
             if reason == "Checks failing", state.ai.canExplain, let pr = item.pr {
                 Button { actions.openWhy(pr) } label: { SparkleLabel(title: "Why?") }
-                    .controlSize(.small)
+                    .buttonStyle(PillButtonStyle())
                     .help("Read the failed run's log on your Mac and explain it (read-only)")
             }
         case .waiting:
             if state.ai.canNudge, Nudge.isEligible(item, now: state.now), let pr = item.pr {
                 Button { actions.openNudge(pr) } label: { SparkleLabel(title: "Nudge…") }
-                    .controlSize(.small)
+                    .buttonStyle(PillButtonStyle())
                     .help("Draft a polite nudge to the reviewers (you confirm before it's posted)")
             }
         }
@@ -228,14 +237,14 @@ struct PlanRow: View {
 
         switch item.kind {
         case .merge:
-            parts.append(Text("Ready to merge").fontWeight(.semibold).foregroundStyle(.green))
+            parts.append(Text("Ready to merge").fontWeight(.semibold).foregroundStyle(Color.batonPositive))
         case .fix(let reason):
-            parts.append(Text(reason).fontWeight(.semibold).foregroundStyle(.red))
+            parts.append(Text(reason).fontWeight(.semibold).foregroundStyle(Color.batonDanger))
         case .reReview:
-            parts.append(Text("New commits").fontWeight(.semibold).foregroundStyle(.orange))
+            parts.append(Text("New commits").fontWeight(.semibold).foregroundStyle(.primary))
         case .waiting:
             if pr?.review == .approved {
-                parts.append(Text("Approved").foregroundStyle(.green))
+                parts.append(Text("Approved").foregroundStyle(Color.batonPositive))
             }
         default:
             break
@@ -247,20 +256,19 @@ struct PlanRow: View {
                 parts.append(Text("\(issue.status) → \(target == .done ? "Done" : "In Progress")"))
                 if let pr { parts.append(Text("via \(pr.shortName)")) }
             } else {
-                // The status is the chip on the right, unless Start took its place.
-                if item.startIsPrimary(in: state.plan) { parts.append(Text(issue.status)) }
+                parts.append(Text(issue.status))
                 if let p = issue.priority, issue.priorityRank < 2 { parts.append(Text(p)) }
                 if let due = issue.due {
                     let label = Text("due \(due.formatted(.dateTime.month(.abbreviated).day()))")
                     parts.append(due < Calendar.current.startOfDay(for: state.now)
-                                 ? Text("Overdue · \(label)").fontWeight(.semibold).foregroundStyle(.red) : label)
+                                 ? Text("Overdue · \(label)").fontWeight(.semibold).foregroundStyle(Color.batonDanger) : label)
                 }
             }
         } else if let pr {
             parts.append(Text(pr.shortName).fontWeight(.medium))
             if item.kind == .review || item.kind == .reReview {
                 parts.append(Text(pr.author))
-                parts.append(Text("\(Text("+\(pr.additions)").foregroundStyle(.green)) \(Text("−\(pr.deletions)").foregroundStyle(.red))"))
+                parts.append(Text("\(Text("+\(pr.additions)").foregroundStyle(Color.batonPositive)) \(Text("−\(pr.deletions)").foregroundStyle(Color.batonDanger))"))
             }
             if let issue { parts.append(Text("\(issue.key) \(issue.status)")) }
         }
@@ -272,7 +280,7 @@ struct PlanRow: View {
         }
 
         return parts.dropFirst().reduce(parts.first ?? Text(verbatim: "")) { acc, next in
-            Text("\(acc)\(Text(verbatim: "  ·  ").foregroundStyle(.tertiary))\(next)")
+            Text("\(acc)\(Text(verbatim: " · ").foregroundStyle(.tertiary))\(next)")
         }
     }
 }
@@ -283,11 +291,12 @@ struct StatusChip: View {
     var body: some View {
         Text(issue.status)
             .font(.caption.weight(.medium))
-            .foregroundStyle(issue.category == .todo ? Color.secondary : Color.indigo)
+            .foregroundStyle(issue.category == .todo ? Color.secondary : Color.primary)
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
-            .background(issue.statusTint.opacity(issue.category == .todo ? 0.12 : 0.14), in: Capsule())
+            .background(Color.batonWell, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.batonHairline, lineWidth: 1))
             .help("Status in Jira: \(issue.status)")
             .accessibilityLabel("Status \(issue.status)")
     }
@@ -297,16 +306,19 @@ private struct RowIconButton: View {
     let symbol: String
     let label: String
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
-                .frame(width: 22, height: 20)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(hovering ? .primary : .secondary)
+                .frame(width: 24, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(hovering ? 0.07 : 0)))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.secondary)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
     }
@@ -337,8 +349,7 @@ struct MoveMenu: View {
             Text("Move")
         }
         .menuStyle(.button)
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(PillButtonStyle())
         .fixedSize()
         .help("Move \(issue.key) to a new status")
         .accessibilityLabel("Move \(issue.key)")
@@ -354,7 +365,7 @@ struct FinishButton: View {
 
     var body: some View {
         Button("Finish") { confirming = true }
-            .controlSize(.small)
+            .buttonStyle(PillButtonStyle())
             .help("Move \(issue.key) to In Review")
             .confirmationDialog("Move \(issue.key) to In Review?", isPresented: $confirming) {
                 Button("Move to In Review") { actions.finish(issue) }

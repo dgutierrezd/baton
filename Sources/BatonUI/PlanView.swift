@@ -83,15 +83,9 @@ public struct PlanView: View {
     private var top: some View {
         VStack(spacing: 0) {
             PlanHeader(state: state)
-            FlowRowSlot()   // the Flow guard row, when the app provides one (FlowViews.swift)
+            FlowRowSlot()   // only while a flow session runs, or just after (FlowViews.swift)
             if let message = state.actionMessage {
                 ActionMessageBar(message: message, dismiss: actions.clearMessage)
-            }
-            if showsContent, !state.hasPanel, let next = state.plan.next {
-                NextUpCard(item: next, state: state, actions: actions, requestMerge: { mergeCandidate = $0 })
-                    .padding(.horizontal, 12)
-                    .padding(.top, state.actionMessage == nil ? 0 : 12)
-                    .padding(.bottom, 12)
             }
             Divider()
         }
@@ -155,13 +149,13 @@ public struct PlanView: View {
         let nowGroups: [SectionSpec.Group] = [.init(items: work), .init(title: "Unanswered in Slack", items: slack)]
         return [
             SectionSpec(id: "now", title: "Do now", subtitle: "Others are waiting, or it's ready to ship",
-                        symbol: "bolt.fill", tint: .orange, groups: nowGroups.filter { !$0.items.isEmpty }),
+                        symbol: "bolt", tint: .primary, groups: nowGroups.filter { !$0.items.isEmpty }),
             SectionSpec(id: "later", title: "My tickets", subtitle: state.jiraStatusesSubtitle,
-                        symbol: "ticket", tint: .indigo,
+                        symbol: "ticket", tint: .primary,
                         groups: split ? [.init(title: "In Progress", items: inFlight), .init(title: "To Do", items: todo)]
                                       : [.init(items: inFlight + todo)]),
             SectionSpec(id: "move", title: "Done — move it", subtitle: "The code moved, the ticket didn't",
-                        symbol: "arrow.right.circle.fill", tint: .blue, groups: [.init(items: state.plan.move)]),
+                        symbol: "arrow.right.circle", tint: .primary, groups: [.init(items: state.plan.move)]),
             SectionSpec(id: "waiting", title: "Waiting on others", subtitle: "Your PRs pending review",
                         symbol: "hourglass", tint: .secondary, groups: [.init(items: state.plan.waiting)]),
         ].filter { !$0.items.isEmpty }
@@ -256,96 +250,6 @@ struct SectionSpec: Identifiable {
     var items: [PlanItem] { groups.flatMap(\.items) }
 }
 
-/// The single next best action, with its button.
-struct NextUpCard: View {
-    let item: PlanItem
-    let state: PlanState
-    let actions: PlanActions
-    let requestMerge: (PullRequest) -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: item.symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(item.tint)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(item.tint.opacity(0.14)))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Up next").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                headline.font(.headline).lineLimit(1)
-                Text(item.displayTitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            action.fixedSize()
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(item.tint.opacity(hovering ? 0.12 : 0.08))
-        )
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(item.tint.opacity(0.2)))
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onHover { hovering = $0 }
-        .onTapGesture { item.open(with: actions) }
-        .help("Open \(item.openTargetName) (⏎) · primary action ⌘⏎")
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Up next: \(item.headline). \(item.displayTitle)")
-        .accessibilityAction { item.open(with: actions) }
-    }
-
-    private var headline: Text {
-        guard let reason = item.reason(now: state.now) else { return Text(item.headline) }
-        return Text("\(item.headline)\(Text(verbatim: "  ·  \(reason)").font(.subheadline).foregroundStyle(.secondary))")
-    }
-
-    @ViewBuilder private var action: some View {
-        switch item.kind {
-        case .merge:
-            if let pr = item.pr {
-                Button("Merge…") { requestMerge(pr) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.green)
-                    .help("Merge \(pr.shortName) after confirming (⌘⏎)")
-            }
-        case .move(let category):
-            if let issue = item.issue {
-                MoveMenu(issue: issue, toward: category, transitions: state.transitions[issue.key] ?? [], actions: actions)
-            }
-        case .review, .reReview:
-            Button("Review") { actions.open(item.primaryActionURL) }
-                .help("Open the changes (⌘⏎)")
-        case .slack:
-            if let slack = item.slack {
-                if state.ai.canReply {
-                    Button { actions.openReply(slack) } label: { SparkleLabel(title: "Reply…") }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.purple)
-                        .help("Draft a reply on your Mac (nothing is sent without your confirmation)")
-                } else {
-                    Button("Open in Slack") { actions.openSlack(slack) }
-                        .help("Open the message in Slack (⌘⏎)")
-                }
-            }
-        case .work where item.startIsPrimary(in: state.plan):
-            if let issue = item.issue {
-                Button("Start…") { actions.prepareStart(issue) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.indigo)
-                    .help("Create a branch for \(issue.key) (you confirm first, ⌘⏎)")
-            }
-        case .fix, .work, .waiting:
-            Button("Open") { actions.open(item.primaryURL) }
-                .help("Open \(item.openTargetName)")
-        }
-    }
-}
-
 extension View {
     /// The one Merge confirmation (popover rows, Up next, ⌘⏎ and the Task window): nothing merges without it.
     func mergeConfirmation(_ candidate: Binding<PullRequest?>, merge: @escaping (PullRequest) -> Void) -> some View {
@@ -371,34 +275,30 @@ struct PlanHeader: View {
     let state: PlanState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Today").font(.title3.weight(.semibold))
-                Text(state.now, format: .dateTime.weekday(.wide).month(.abbreviated).day())
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                let blocking = state.plan.blockingCount
-                if blocking > 0 {
-                    Label("\(blocking) waiting on you", systemImage: "person.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(.orange.opacity(0.14), in: Capsule())
-                        .help("Reviews and Slack messages holding up teammates")
-                        .accessibilityLabel("\(blocking) review\(blocking == 1 ? "" : "s") or message\(blocking == 1 ? "" : "s") waiting on you")
+        HStack(alignment: .center, spacing: 10) {
+            Text(state.now, format: .dateTime.weekday(.wide).month(.abbreviated).day())
+                .font(.system(size: 13, weight: .semibold))
+            Spacer(minLength: 8)
+            let blocking = state.plan.blockingCount
+            if blocking > 0 {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.batonAccent).frame(width: 6, height: 6)
+                    Text("\(Text("\(blocking)").fontWeight(.semibold).foregroundStyle(.primary)) waiting on you")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
+                .help("Reviews and Slack messages holding up teammates")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(blocking) review\(blocking == 1 ? "" : "s") or message\(blocking == 1 ? "" : "s") waiting on you")
             }
-            Text(state.isFirstLoad ? "Loading your day…" : state.isAllClear ? "All clear" : state.plan.summary)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+            FlowHeaderButton()
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 16)
-        .padding(.bottom, 12)
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .frame(height: 40)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .help(state.isFirstLoad ? "Loading your day…" : state.isAllClear ? "All clear" : state.plan.summary)
     }
 }
 
@@ -407,7 +307,7 @@ struct PlanFooter: View {
     let actions: PlanActions
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 4) {
             Group {
                 if state.refreshing {
                     HStack(spacing: 6) {
@@ -424,14 +324,14 @@ struct PlanFooter: View {
                     Text("Not updated yet")
                 }
             }
-            .font(.subheadline)
+            .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            .contentTransition(.opacity)
 
             Spacer()
 
-            FooterTextButton(symbol: "text.bubble", title: "Standup", label: "Write your standup from what you did",
-                             action: actions.openStandup)
+            FooterIconButton(symbol: "text.bubble", label: "Write your standup", action: actions.openStandup)
                 .disabled(state.lastRefresh == nil || state.standup != nil)
             FooterIconButton(symbol: "arrow.clockwise", label: "Refresh", action: actions.refresh)
                 // ⌘R is Regenerate while a draft panel is open.
@@ -442,33 +342,9 @@ struct PlanFooter: View {
             FooterIconButton(symbol: "power", label: "Quit Baton", action: actions.quit)
                 .keyboardShortcut("q")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-    }
-}
-
-private struct FooterTextButton: View {
-    let symbol: String
-    let title: String
-    let label: String
-    let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering && enabled ? 0.08 : 0)))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(enabled ? .secondary : .tertiary)
-        .onHover { hovering = $0 }
-        .help(label)
-        .accessibilityLabel(label)
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
     }
 }
 
@@ -481,14 +357,15 @@ private struct FooterIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 24, height: 24)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering ? 0.08 : 0)))
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(hovering ? .primary : .secondary)
+                .frame(width: 26, height: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(hovering ? 0.07 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
         .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .help(label)
         .accessibilityLabel(label)
     }
@@ -505,26 +382,30 @@ struct Banner: View {
     let actionTitle: String
     let action: () -> Void
 
-    private var tint: Color { style == .error ? .red : .accentColor }
+    private var tint: Color { style == .error ? .batonDanger : .batonAccent }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: symbol).foregroundStyle(tint).frame(width: 18)
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold))
+                Text(title).font(.system(size: 13, weight: .semibold))
                 Text(message)
-                    .font(.subheadline)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Button(actionTitle, action: action).controlSize(.small)
+            Button(actionTitle, action: action)
+                .buttonStyle(PillButtonStyle())
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(tint.opacity(0.09)))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(tint.opacity(0.22)))
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.batonWell))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.batonHairline))
         .accessibilityElement(children: .combine)
     }
 }
@@ -543,12 +424,13 @@ struct ActionMessageBar: View {
                     ProgressView().controlSize(.mini)
                 } else {
                     Image(systemName: failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(failed ? Color.red : Color.green)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(failed ? Color.batonDanger : Color.batonPositive)
                 }
             }
-            .frame(width: 18)
+            .frame(width: 16)
             Text(message)
-                .font(.subheadline)
+                .font(.system(size: 12))
                 .lineLimit(3)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -561,26 +443,34 @@ struct ActionMessageBar: View {
             .help("Dismiss")
             .accessibilityLabel("Dismiss message")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color.accentColor.opacity(0.07))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.batonWell))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.batonHairline))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
+        .transition(.opacity.combined(with: .offset(y: -4)))
     }
 }
 
 struct AllClearView: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 32))
-                .foregroundStyle(.green)
-            Text("You're all caught up").font(.headline)
+        VStack(spacing: 0) {
+            BatonMark(t: 10, size: 40, palette: IntroPalette(scheme))
+                .accessibilityHidden(true)
+            Text("You're all caught up")
+                .font(.system(size: 15, weight: .semibold))
+                .padding(.top, 14)
             Text("No reviews, merges or tickets need you right now.")
-                .font(.subheadline)
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 32)
+        .padding(.vertical, 36)
         .padding(.horizontal, 24)
         .accessibilityElement(children: .combine)
     }
@@ -594,7 +484,7 @@ struct LoadingSkeleton: View {
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
             ForEach(0..<4, id: \.self) { i in
                 HStack(alignment: .top, spacing: 10) {
-                    Circle().fill(.quaternary).frame(width: 16, height: 16)
+                    RoundedRectangle(cornerRadius: 4).fill(.quaternary).frame(width: 14, height: 14)
                     VStack(alignment: .leading, spacing: 6) {
                         RoundedRectangle(cornerRadius: 3).fill(.quaternary)
                             .frame(width: [300, 240, 330, 210][i], height: 11)

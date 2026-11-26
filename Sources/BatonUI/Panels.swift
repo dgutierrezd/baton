@@ -11,6 +11,7 @@ struct StartWorkPanel: View {
     let actions: PlanActions
     @State private var branch: String
     @State private var move: Bool
+    @AppStorage("claudePlanOnStart") private var plan = true
     @Environment(\.planViewStaticList) private var staticList
 
     init(draft: StartWorkDraft, actions: PlanActions) {
@@ -23,10 +24,11 @@ struct StartWorkPanel: View {
     private var trimmed: String { branch.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var problem: String? { StartWork.branchNameProblem(trimmed) }
     private var canConfirm: Bool { problem == nil && draft.base != nil }
+    private var planning: Bool { plan && draft.claudeFolder != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PanelTitle(symbol: "arrow.triangle.branch", tint: .indigo, title: "Start \(draft.issue.key)",
+            PanelTitle(symbol: "arrow.triangle.branch", tint: .primary, title: "Start \(draft.issue.key)",
                        subtitle: draft.issue.summary)
 
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
@@ -44,7 +46,7 @@ struct StartWorkPanel: View {
                                 .accessibilityLabel("Branch name")
                         }
                         if let problem {
-                            Text(problem).font(.caption).foregroundStyle(.red)
+                            Text(problem).font(.caption).foregroundStyle(Color.batonDanger)
                         }
                     }
                 }
@@ -62,34 +64,49 @@ struct StartWorkPanel: View {
                 Toggle("Move \(draft.issue.key) to In Progress", isOn: $move)
                     .toggleStyle(.checkbox)
             }
+            if let folder = draft.claudeFolder {
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle("Plan it with Claude Code", isOn: $plan)
+                        .toggleStyle(.checkbox)
+                    Text("Opens Terminal in \((folder as NSString).abbreviatingWithTildeInPath) on the new branch. Claude reads the ticket (Jira MCP) and its designs (Figma MCP), then proposes a plan for you to approve.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 20)
+                }
+            }
 
             if let check = draft.check {
                 TicketCheckView(check: check, copy: actions.copyText)
             }
 
-            Text("Creates the branch on GitHub from \(draft.base ?? "the default branch"), then copies \(Text("git fetch origin && git switch …").font(.caption.monospaced())) for Terminal. Nothing happens until you click Create branch.")
+            Text(planning
+                 ? "Creates the branch on GitHub from \(draft.base ?? "the default branch"). Nothing happens until you click Start."
+                 : "Creates the branch on GitHub from \(draft.base ?? "the default branch"), then copies \(Text("git fetch origin && git switch …").font(.caption.monospaced())) for Terminal. Nothing happens until you click Create branch.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Button("Repository settings…", action: actions.openSettings)
-                    .buttonStyle(.link)
-                    .font(.caption)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.batonAccent)
                 Spacer()
                 Button("Cancel", action: actions.closePanel)
                     .keyboardShortcut(.cancelAction)
-                Button("Create branch") {
+                Button(planning ? "Start" : "Create branch") {
                     guard let base = draft.base, problem == nil else { return }
                     actions.startWork(StartWorkRequest(issue: draft.issue, branch: trimmed, repo: draft.repo, base: base,
-                                                       moveToInProgress: draft.offerMove && move))
+                                                       moveToInProgress: draft.offerMove && move,
+                                                       planInFolder: planning ? draft.claudeFolder : nil))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.indigo)
+                .buttonStyle(PillButtonStyle(prominent: true, large: true))
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canConfirm)
             }
         }
+        .buttonStyle(PillButtonStyle(large: true))
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -98,7 +115,7 @@ struct StartWorkPanel: View {
         if let base = draft.base {
             Text("\(Text(base).font(.body.monospaced()))\(Text(verbatim: "  ·  default branch").foregroundStyle(.secondary))")
         } else if let error = draft.baseError {
-            Text(error).font(.subheadline).foregroundStyle(.red).lineLimit(2).textSelection(.enabled)
+            Text(error).font(.subheadline).foregroundStyle(Color.batonDanger).lineLimit(2).textSelection(.enabled)
         } else {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
@@ -133,7 +150,7 @@ struct StandupPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
-                PanelTitle(symbol: "text.bubble.fill", tint: .teal, title: "Standup", subtitle: draft.heading)
+                PanelTitle(symbol: "text.bubble", tint: .primary, title: "Standup", subtitle: draft.heading)
                 Spacer()
                 Picker("Style", selection: $styleRaw) {
                     Text("Paragraph").tag(Standup.Style.paragraph.rawValue)
@@ -163,14 +180,14 @@ struct StandupPanel: View {
                         .accessibilityLabel("Standup text")
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.batonWell))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.batonHairline))
             .shimmer(draft.polishing)
 
             if let note = draft.polishNote {
                 Label(note, systemImage: note.hasPrefix("Polished") ? "checkmark.seal.fill" : "arrow.uturn.backward.circle.fill")
                     .font(.caption)
-                    .foregroundStyle(note.hasPrefix("Polished") ? Color.green : Color.orange)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Written from your GitHub and Jira activity. Edit anything before you copy or post it.")
@@ -193,12 +210,12 @@ struct StandupPanel: View {
                         .help("Post to \(channel) after confirming")
                 }
                 Button("Copy") { actions.copyStandup(text) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.teal)
+                    .buttonStyle(PillButtonStyle(prominent: true, large: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(draft.text == nil || text.isEmpty)
             }
         }
+        .buttonStyle(PillButtonStyle(large: true))
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: styleRaw) { text = draft.text(style) ?? text }
@@ -226,16 +243,12 @@ struct PanelTitle: View {
     let subtitle: String
 
     var body: some View {
+        // `tint` is kept for call sites; the sheets share one neutral look (the accent is for the primary button).
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(tint.opacity(0.14)))
-                .accessibilityHidden(true)
+            SymbolWell(symbol: symbol, size: 32)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                Text(title).font(.system(size: 14, weight: .semibold))
+                Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
             }
         }
         .accessibilityElement(children: .combine)
@@ -259,7 +272,7 @@ struct TicketCheckView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "checklist").foregroundStyle(.purple)
+                Image(systemName: "checklist").foregroundStyle(.secondary)
                 Text("Ticket check").font(.subheadline.weight(.semibold))
                 Spacer()
                 OnDeviceBadge()
@@ -272,9 +285,9 @@ struct TicketCheckView: View {
             case .done(let gaps, let questions):
                 if gaps.isEmpty {
                     Label("Looks ready: description, acceptance criteria and links are there.", systemImage: "checkmark.circle.fill")
-                        .font(.subheadline).foregroundStyle(.green)
+                        .font(.subheadline).foregroundStyle(Color.batonPositive)
                 } else {
-                    ChipRow(title: nil, chips: gaps.map(\.label), tint: .orange)
+                    ChipRow(title: nil, chips: gaps.map(\.label))
                 }
                 if !questions.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -288,13 +301,13 @@ struct TicketCheckView: View {
                         Button("Copy questions") {
                             copy(questions.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
                         }
-                        .controlSize(.small)
+                        .buttonStyle(PillButtonStyle())
                     }
                 }
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.purple.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.purple.opacity(0.15)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.batonWell))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.batonHairline))
     }
 }

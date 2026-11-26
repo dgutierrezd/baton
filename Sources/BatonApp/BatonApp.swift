@@ -9,6 +9,7 @@ struct BatonApp: App {
     @State private var task: TaskWindowModel
     @State private var ai: AIController
     @State private var ask: AskPanelController
+    @State private var clipboard: ClipboardPanelController
 
     init() {
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -18,13 +19,14 @@ struct BatonApp: App {
         _task = State(initialValue: TaskWindowModel(app: model))
         _ai = State(initialValue: ai)
         _ask = State(initialValue: AskPanelController(ai: ai, model: model))
+        _clipboard = State(initialValue: ClipboardPanelController(ai: ai))
     }
 
     var body: some Scene {
         MenuBarExtra {
             PlanPopover(model: model)
         } label: {
-            BatonMenuBarLabel(model: model, task: task, ask: ask)
+            BatonMenuBarLabel(model: model, task: task, ask: ask, clipboard: clipboard)
         }
         .menuBarExtraStyle(.window)
 
@@ -49,12 +51,14 @@ private struct BatonMenuBarLabel: View {
     let model: BatonModel
     let task: TaskWindowModel
     let ask: AskPanelController
+    let clipboard: ClipboardPanelController
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         MenuBarLabel(attention: model.plan.attention(), loaded: model.lastRefresh != nil,
                      flow: FlowController.shared.menuBarText)
             .task {
+                IntroWindowController.shared.showOnLaunch()
                 FlowController.shared.start()
                 task.showWindow = {
                     openWindow(id: TaskWindowScene.id)
@@ -66,6 +70,7 @@ private struct BatonMenuBarLabel: View {
                     NSApp.activate()
                 }
                 ask.applyHotKeyPreference()
+                clipboard.applyHotKeyPreference()
                 model.start()
             }
     }

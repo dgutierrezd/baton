@@ -39,24 +39,21 @@ extension PlanItem {
         switch kind {
         case .merge: "checkmark.seal.fill"
         case .fix: "exclamationmark.octagon.fill"
-        case .review: "eye.fill"
+        case .review: "eye"
         case .reReview: "arrow.triangle.2.circlepath"
         case .work: issue?.category == .todo ? "circle" : "circle.lefthalf.filled"
-        case .move: "arrow.right.circle.fill"
+        case .move: "arrow.right.circle"
         case .waiting: pr?.review == .approved ? "checkmark.circle" : "clock"
-        case .slack: slack?.place == .dm ? "bubble.left.fill" : slack?.place == .groupDM ? "bubble.left.and.bubble.right.fill" : "at"
+        case .slack: slack?.place == .dm ? "bubble.left" : slack?.place == .groupDM ? "bubble.left.and.bubble.right" : "at"
         }
     }
 
+    /// Restrained on purpose: only "ready to ship" and "broken" get a colour; everything else is neutral.
     var tint: Color {
         switch kind {
-        case .merge: .green
-        case .fix: .red
-        case .review, .reReview: .orange
-        case .move: .blue
-        case .work: issue?.category == .todo ? .secondary : .indigo
-        case .waiting: .secondary
-        case .slack: .purple
+        case .merge: .batonPositive
+        case .fix: .batonDanger
+        case .review, .reReview, .move, .work, .waiting, .slack: .secondary
         }
     }
 
@@ -121,6 +118,6 @@ extension PlanItem {
 }
 
 extension JiraIssue {
-    /// Status chip colour: in-flight statuses read as indigo, to-dos stay neutral.
-    var statusTint: Color { category == .todo ? .secondary : .indigo }
+    /// Status chip colour: neutral — the status text says enough.
+    var statusTint: Color { category == .todo ? .secondary : .primary }
 }

@@ -11,7 +11,7 @@ struct OnDeviceBadge: View {
             Text(long ? "Runs on your Mac with Apple Intelligence — free, works offline, nothing is sent to any server."
                       : "On-device · private")
         } icon: {
-            Image(systemName: "lock.shield.fill")
+            Image(systemName: "lock")
         }
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -25,7 +25,7 @@ struct OnDeviceBadge: View {
 struct ChipRow: View {
     let title: String?
     let chips: [String]
-    var tint: Color = .purple
+    var tint: Color = .primary
 
     var body: some View {
         HStack(spacing: 6) {
@@ -39,7 +39,8 @@ struct ChipRow: View {
                     .lineLimit(1)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(tint.opacity(0.11), in: Capsule())
+                    .background(Color.batonWell, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.batonHairline, lineWidth: 1))
             }
         }
         .accessibilityElement(children: .ignore)
@@ -47,28 +48,21 @@ struct ChipRow: View {
     }
 }
 
-/// A soft highlight sweeping across content while the model writes.
+/// While the model writes, the content breathes: a slow, flat opacity pulse (no sweep, no gradient).
 struct Shimmer: ViewModifier {
     var active: Bool
-    @State private var phase: CGFloat = -1
+    @State private var dim = false
 
     func body(content: Content) -> some View {
         content
-            .overlay {
-                if active {
-                    GeometryReader { geo in
-                        LinearGradient(colors: [.clear, Color.white.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: geo.size.width * 0.45)
-                            .offset(x: phase * geo.size.width * 1.4)
-                            .blendMode(.plusLighter)
-                    }
-                    .mask(content)
-                    .allowsHitTesting(false)
-                    .onAppear {
-                        withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { phase = 1 }
-                    }
-                }
-            }
+            .opacity(active && dim ? 0.55 : 1)
+            .onAppear { start() }
+            .onChange(of: active) { start() }
+    }
+
+    private func start() {
+        guard active else { dim = false; return }
+        withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
     }
 }
 
@@ -95,10 +89,9 @@ struct DraftBox: View {
             case .streaming:
                 (Text(streamed.isEmpty ? placeholder : streamed)
                     .foregroundStyle(streamed.isEmpty ? .secondary : .primary)
-                 + Text(verbatim: " ▍").foregroundStyle(Color.accentColor))
+                 + Text(verbatim: " ▍").foregroundStyle(Color.batonAccent))
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(10)
-                    .shimmer(true)
                     .animation(.easeOut(duration: 0.12), value: streamed)
                     .accessibilityLabel("\(accessibilityLabel), writing: \(streamed)")
             case .done, .failed:
@@ -116,13 +109,11 @@ struct DraftBox: View {
         }
         .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.035)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.batonWell))
         .overlay(
+            // While the model writes, the box's edge takes the accent; otherwise a hairline.
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(phase.isWorking
-                              ? AnyShapeStyle(LinearGradient(colors: [.purple.opacity(0.55), .blue.opacity(0.45), .pink.opacity(0.45)],
-                                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                              : AnyShapeStyle(Color.primary.opacity(0.12)),
+                .strokeBorder(phase.isWorking ? Color.batonAccent.opacity(0.7) : Color.batonHairline,
                               lineWidth: phase.isWorking ? 1.5 : 1)
         )
         .transition(.opacity)
@@ -159,7 +150,7 @@ struct AIErrorLine: View {
         Label {
             Text(message).fixedSize(horizontal: false, vertical: true)
         } icon: {
-            Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(Color.batonDanger)
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)

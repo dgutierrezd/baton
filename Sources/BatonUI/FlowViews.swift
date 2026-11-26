@@ -97,10 +97,38 @@ extension EnvironmentValues {
 }
 
 /// Renders the Flow row when one is in the environment (nothing otherwise).
+/// The full Flow row, only while a session runs or its summary is up; otherwise Flow is the header's leaf button.
 struct FlowRowSlot: View {
     @Environment(\.flowRow) private var flow
     var body: some View {
-        if let flow { FlowStatusView(state: flow.state, actions: flow.actions) }
+        if let flow, flow.state.inFlow || flow.state.summary != nil {
+            FlowStatusView(state: flow.state, actions: flow.actions)
+        }
+    }
+}
+
+/// The header's leaf: start a flow session, or toggle its music.
+struct FlowHeaderButton: View {
+    @Environment(\.flowRow) private var flow
+    var body: some View {
+        if let flow, !flow.state.inFlow, flow.state.summary == nil {
+            Menu {
+                Button("Flow for 25 minutes") { flow.actions.start(25 * 60) }
+                Button("Flow for 50 minutes") { flow.actions.start(50 * 60) }
+                Button("Flow until I stop") { flow.actions.start(nil) }
+                Divider()
+                Toggle("Lo-fi music", isOn: Binding(get: { flow.state.musicOn }, set: { _ in flow.actions.toggleMusic() }))
+            } label: {
+                Image(systemName: "leaf")
+                    .font(.system(size: 12.5))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .foregroundStyle(.secondary)
+            .help("\(flow.state.title) — \(flow.state.subtitle)")
+            .accessibilityLabel("Start flow")
+        }
     }
 }
 
@@ -111,19 +139,19 @@ public struct FlowStatusView: View {
 
     public init(state: FlowRowState, actions: FlowActions) { self.state = state; self.actions = actions }
 
-    private let tint = Color.teal
+    private let tint = Color.batonAccent
 
     public var body: some View {
         HStack(spacing: 10) {
             icon
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.title)
-                    .font(.callout.weight(state.inFlow ? .semibold : .medium))
+                    .font(.system(size: 13, weight: state.inFlow ? .semibold : .medium))
                     .foregroundStyle(state.inFlow ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.85)))
                     .monospacedDigit()
                     .lineLimit(1)
                 Text(state.subtitle)
-                    .font(.caption)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -143,11 +171,12 @@ public struct FlowStatusView: View {
     private var icon: some View {
         let symbol = state.inFlow ? "leaf.fill" : state.summary != nil ? "checkmark" : "leaf"
         return Image(systemName: symbol)
-            .font(.system(size: state.summary != nil && !state.inFlow ? 12 : 14, weight: .semibold))
+            .font(.system(size: state.summary != nil && !state.inFlow ? 11 : 12.5, weight: .semibold))
             .foregroundStyle(state.inFlow || state.summary != nil ? tint
                              : state.phase == .off ? Color.secondary.opacity(0.6) : .secondary)
-            .frame(width: 22, height: 22)
-            .background(state.inFlow || state.summary != nil ? tint.opacity(0.15) : Color.primary.opacity(0.05), in: Circle())
+            .frame(width: 26, height: 26)
+            .background(state.inFlow || state.summary != nil ? tint.opacity(0.12) : Color.batonWell,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .accessibilityHidden(true)
     }
 
@@ -176,7 +205,7 @@ public struct FlowStatusView: View {
 
             if state.inFlow {
                 Button("Stop", action: actions.stop)
-                    .controlSize(.small)
+                    .buttonStyle(PillButtonStyle())
                     .accessibilityLabel("Stop flow")
             } else {
                 if state.summary != nil {
@@ -194,7 +223,7 @@ public struct FlowStatusView: View {
                     Button("Until I stop") { actions.start(nil) }
                 }
                 .menuStyle(.button)
-                .controlSize(.small)
+                .buttonStyle(PillButtonStyle())
                 .fixedSize()
                 .accessibilityLabel("Start flow")
             }
@@ -202,10 +231,10 @@ public struct FlowStatusView: View {
     }
 
     private var background: some View {
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .fill(state.inFlow ? AnyShapeStyle(tint.opacity(0.07)) : AnyShapeStyle(Color.primary.opacity(0.04)))
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(Color.batonWell)
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(state.inFlow ? tint.opacity(0.2) : Color.primary.opacity(0.06), lineWidth: 0.5))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.batonHairline, lineWidth: 1))
     }
 }

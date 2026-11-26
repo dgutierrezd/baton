@@ -24,6 +24,10 @@ enum Pref {
     static let slackHidden = "slackHidden"             // [message key: hidden-until seconds]; keys only, no text
     static let openTaskAfterStart = "openTaskAfterStart"
     static let taskHotKey = "taskHotKey"               // ⌃⌥B opens the Task window ("where was I?")
+    static let introSeen = "introSeen"                 // the full intro ran once
+    static let launchSplash = "launchSplash"           // short splash on every launch
+    static let claudePlanOnStart = "claudePlanOnStart" // Start also opens Claude Code in plan mode
+    static let localRepoPath = "localRepoPath"         // your clone of the Start repo; empty = ~/Documents/<name>
     // On-device AI (Apple Intelligence). Everything defaults to on: it's free and stays on this Mac.
     static let aiReply = "aiReply"
     static let aiNudge = "aiNudge"
@@ -32,6 +36,8 @@ enum Pref {
     static let aiWhy = "aiWhy"
     static let aiTicketCheck = "aiTicketCheck"
     static let aiVoice = "aiVoice"
+    static let aiClipboard = "aiClipboard"         // Clipboard history + AI
+    static let clipboardHotKey = "clipboardHotKey" // ClipboardHotKey raw value
     static let askHotKey = "askHotKey"                 // AskHotKey raw value
 
     static let defaultJiraSite = "https://quilthealth1.atlassian.net"
@@ -65,10 +71,27 @@ enum Pref {
     static let defaultAIFeature = true
     static let defaultAskHotKey = AskHotKey.controlOptionA
     static func aiEnabled(_ key: String) -> Bool { bool(key, default: defaultAIFeature) }
+    static var clipboardHotKeyValue: ClipboardHotKey {
+        ClipboardHotKey(rawValue: string(clipboardHotKey, default: ClipboardHotKey.shiftCommandV.rawValue)) ?? .shiftCommandV
+    }
     static var askHotKeyValue: AskHotKey { AskHotKey(rawValue: string(askHotKey, default: defaultAskHotKey.rawValue)) ?? defaultAskHotKey }
 
     static var openTaskAfterStartValue: Bool { bool(openTaskAfterStart, default: defaultOpenTaskAfterStart) }
     static var taskHotKeyValue: Bool { bool(taskHotKey, default: defaultTaskHotKey) }
+    static var claudePlanOnStartValue: Bool { bool(claudePlanOnStart, default: true) }
+    /// ~/Documents/platform for quilthealth/platform, unless set.
+    static var defaultLocalRepoPath: String {
+        let name = startRepoValue.split(separator: "/").last.map(String.init) ?? ""
+        return (NSHomeDirectory() as NSString).appendingPathComponent("Documents/\(name)")
+    }
+    static var localRepoPathValue: String {
+        (string(localRepoPath, default: defaultLocalRepoPath) as NSString).expandingTildeInPath
+    }
+    /// The clone, when it exists and is a git repo.
+    static var claudeFolder: String? {
+        let path = localRepoPathValue
+        return FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent(".git")) ? path : nil
+    }
 
     static var startRepoValue: String { string(startRepo, default: defaultStartRepo) }
     /// Your override, or nil to infer it from your PR branches.
@@ -352,6 +375,7 @@ final class BatonModel {
         ai?.closePanels()
         startDraft = StartWorkDraft(issue: issue, branch: StartWork.branchName(prefix: prefix, key: issue.key, summary: issue.summary),
                                     repo: repo, offerMove: jira != nil && StartWork.offersMove(issue))
+        startDraft?.claudeFolder = Pref.claudeFolder
         ai?.checkTicket(issue)
         guard StartWork.isValidRepo(repo) else {
             startDraft?.baseError = "“\(repo)” isn't owner/name — fix it in Settings → Start work."
@@ -403,11 +427,39 @@ final class BatonModel {
                 parts.append("Couldn't move \(key): \(error).")
             }
         }
-        copy(StartWork.checkoutCommand(branch: request.branch))
-        parts.append("Copied the git switch command; paste it in Terminal.")
+        if let folder = request.planInFolder {
+            do {
+                try openClaudePlan(request, folder: folder)
+                parts.append("Opened Claude Code to plan \(key) — approve the plan there.")
+            } catch {
+                parts.append("Couldn't open Claude Code: \(error.localizedDescription)")
+            }
+        } else {
+            copy(StartWork.checkoutCommand(branch: request.branch))
+            parts.append("Copied the git switch command; paste it in Terminal.")
+        }
         task?.didStart(key, open: Pref.openTaskAfterStartValue)
         await refresh()
         return parts.joined(separator: " ")
+    }
+
+    /// Writes the prompt and a `.command` script, then opens it in Terminal: a new Claude Code session in plan mode.
+    private func openClaudePlan(_ request: StartWorkRequest, folder: String) throws {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Baton/claude", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let key = request.issue.key
+        let promptFile = dir.appendingPathComponent("\(key)-plan.md")
+        try ClaudePlan.prompt(issue: request.issue, branch: request.branch, base: request.base)
+            .write(to: promptFile, atomically: true, encoding: .utf8)
+        let script = dir.appendingPathComponent("\(key).command")
+        try ClaudePlan.script(folder: folder, branch: request.branch, promptFile: promptFile.path, name: "\(key) plan")
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            throw AskActionError("Terminal isn't installed.")
+        }
+        NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
     }
 
     // MARK: - Standup (copy is local; posting needs a confirmation)
@@ -741,7 +793,8 @@ final class BatonModel {
         let prefix = Pref.branchPrefixValue ?? inferredBranchPrefix ?? ""
         let base = try await GitHubREST(token: token).defaultBranch(repo: repo)
         let request = StartWorkRequest(issue: issue, branch: StartWork.branchName(prefix: prefix, key: issue.key, summary: issue.summary),
-                                       repo: repo, base: base, moveToInProgress: jira != nil && StartWork.offersMove(issue))
+                                       repo: repo, base: base, moveToInProgress: jira != nil && StartWork.offersMove(issue),
+                                       planInFolder: Pref.claudePlanOnStartValue ? Pref.claudeFolder : nil)
         return try await performStart(request)
     }
 

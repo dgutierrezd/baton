@@ -216,6 +216,14 @@ MainActor.assumeIsolated {
         renderFlowPreviews()
         exit(0)
     }
+    if args.count > 2, args[2] == "intro" {
+        renderIntroPreviews()
+        exit(0)
+    }
+    if args.count > 2, args[2] == "clipboard" {
+        renderClipboardPreviews()
+        exit(0)
+    }
     // `BatonPreview <dir> ai` renders only the on-device AI panels.
     if args.count > 2, args[2] == "ai" {
         renderAIPreviews()

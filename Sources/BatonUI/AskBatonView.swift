@@ -64,8 +64,10 @@ public struct AskBatonView: View {
     private var field: some View {
         HStack(spacing: 12) {
             Image(systemName: "sparkles")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(LinearGradient(colors: [.purple, .blue, .pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(state.phase?.isWorking == true ? Color.batonAccent : Color.secondary)
+                .frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.batonWell))
                 .symbolEffect(.pulse, isActive: state.phase?.isWorking == true)
                 .accessibilityHidden(true)
             Group {
@@ -87,7 +89,7 @@ public struct AskBatonView: View {
                 Button(action: actions.toggleMic) {
                     Image(systemName: state.listening ? "waveform.circle.fill" : "mic.circle")
                         .font(.system(size: 22))
-                        .foregroundStyle(state.listening ? Color.red : Color.secondary)
+                        .foregroundStyle(state.listening ? Color.batonDanger : Color.secondary)
                         .symbolEffect(.variableColor.iterative, isActive: state.listening)
                 }
                 .buttonStyle(.plain)
@@ -97,7 +99,10 @@ public struct AskBatonView: View {
             if state.phase?.isWorking == true {
                 ProgressView().controlSize(.small)
             } else {
-                Text("⏎").font(.system(size: 14, weight: .medium)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                Text("⏎").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                    .frame(width: 24, height: 22)
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.batonHairline))
+                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, 18)
@@ -106,18 +111,16 @@ public struct AskBatonView: View {
 
     private var suggestions: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Try").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text("Try").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 ForEach(AskState.suggestions, id: \.self) { s in
                     Button {
                         query = s
                         actions.submit(s)
                     } label: {
-                        Text(s).font(.subheadline)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Color.primary.opacity(0.06), in: Capsule())
+                        Text(s)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PillButtonStyle())
                 }
             }
             if let error = state.micError { AIErrorLine(message: error) }
@@ -130,7 +133,7 @@ public struct AskBatonView: View {
     private var results: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !state.lookedAt.isEmpty {
-                ChipRow(title: "Looked at", chips: state.lookedAt, tint: .blue)
+                ChipRow(title: "Looked at", chips: state.lookedAt)
                     .transition(.opacity)
             }
             switch state.phase {
@@ -154,7 +157,7 @@ public struct AskBatonView: View {
     }
 
     private func answerText(streaming: Bool) -> some View {
-        Text("\(Text(state.answer.isEmpty ? "Thinking on your Mac…" : state.answer).foregroundStyle(state.answer.isEmpty ? .secondary : .primary))\(Text(verbatim: streaming ? " ▍" : "").foregroundStyle(Color.accentColor))")
+        Text("\(Text(state.answer.isEmpty ? "Thinking on your Mac…" : state.answer).foregroundStyle(state.answer.isEmpty ? .secondary : .primary))\(Text(verbatim: streaming ? " ▍" : "").foregroundStyle(Color.batonAccent))")
             .font(.system(size: 15))
             .lineSpacing(2)
             .textSelection(.enabled)
@@ -166,11 +169,11 @@ public struct AskBatonView: View {
     private var proposals: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Proposed — nothing happens until you confirm").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Proposed — nothing happens until you confirm").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                 Spacer()
                 if state.proposals.pending.count > 1 {
                     Button("Do all (\(state.proposals.pending.count))…") { confirmingAll = true }
-                        .controlSize(.small)
+                        .buttonStyle(PillButtonStyle())
                         .help("Confirm every proposed action at once (asks once more)")
                 }
             }
@@ -186,7 +189,7 @@ public struct AskBatonView: View {
             Image(systemName: "apple.intelligence").font(.title2).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
                 Text(state.availability.message).fixedSize(horizontal: false, vertical: true)
-                Button("Open System Settings…", action: actions.openSettings).controlSize(.small)
+                Button("Open System Settings…", action: actions.openSettings).buttonStyle(PillButtonStyle())
             }
         }
         .padding(18)
@@ -196,12 +199,12 @@ public struct AskBatonView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             OnDeviceBadge()
-            Text(verbatim: "· free · works offline").font(.caption).foregroundStyle(.tertiary)
+            Text(verbatim: "· free · works offline").font(.caption).foregroundStyle(.secondary)
             Spacer()
             if !state.hotKey.isEmpty {
-                Text(state.hotKey).font(.caption.monospaced()).foregroundStyle(.tertiary)
+                Text(state.hotKey).font(.caption.monospaced()).foregroundStyle(.secondary)
             }
-            Text("esc to close").font(.caption).foregroundStyle(.tertiary)
+            Text("esc to close").font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 9)
@@ -220,20 +223,20 @@ private struct ProposalRow: View {
     let canSend: Bool
     let actions: AskActions
 
-    private var tint: Color { entry.action.changesSomething ? .accentColor : .secondary }
+    private var tint: Color { entry.action.changesSomething ? .primary : .secondary }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: entry.action.symbol)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(tint.opacity(0.13)))
+                .frame(width: 28, height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.batonWell))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.action.title).font(.body.weight(.medium))
+                Text(entry.action.title).font(.system(size: 13, weight: .semibold))
                 Text(entry.action.detail)
-                    .font(.subheadline)
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
@@ -244,6 +247,7 @@ private struct ProposalRow: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(entry.status == .dismissed ? 0.02 : 0.045)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.batonHairline))
         .opacity(entry.status == .dismissed ? 0.5 : 1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Proposed: \(entry.action.title). \(entry.action.detail)")
@@ -264,18 +268,15 @@ private struct ProposalRow: View {
                 .accessibilityLabel("Dismiss \(entry.action.title)")
                 if case .reply(_, let message?) = entry.action {
                     Button("Copy") { actions.copy(message); actions.dismiss(entry.id) }
-                        .controlSize(.small)
+                        .buttonStyle(PillButtonStyle())
                     if canSend {
                         Button("Send") { actions.send(entry.id) }
-                            .controlSize(.small)
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(PillButtonStyle(prominent: true))
                             .help("Post this in their Slack thread as you")
                     }
                 } else {
                     Button(entry.action.confirmTitle) { actions.confirm(entry.id) }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
-                        .tint(entry.action.changesSomething ? .accentColor : .gray)
+                        .buttonStyle(PillButtonStyle(prominent: entry.action.changesSomething))
                 }
             }
         case .running:
@@ -283,13 +284,13 @@ private struct ProposalRow: View {
         case .done(let message):
             Label(message, systemImage: "checkmark.circle.fill")
                 .font(.caption)
-                .foregroundStyle(.green)
+                .foregroundStyle(Color.batonPositive)
                 .lineLimit(2)
                 .frame(maxWidth: 160, alignment: .trailing)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.circle.fill")
                 .font(.caption)
-                .foregroundStyle(.red)
+                .foregroundStyle(Color.batonDanger)
                 .lineLimit(3)
                 .frame(maxWidth: 180, alignment: .trailing)
         case .dismissed:

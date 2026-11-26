@@ -41,41 +41,35 @@ struct PlanSection: View {
         Button {
             collapsed.toggle()
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(collapsed ? 0 : 90))
-                    .animation(.snappy(duration: 0.18), value: collapsed)
-                    .frame(width: 10)
-                Image(systemName: spec.symbol)
-                    .font(.subheadline)
-                    .foregroundStyle(spec.tint)
-                    .frame(width: 16)
+            HStack(spacing: 6) {
                 Text(spec.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
                 CountBadge(count: spec.items.count)
                 Spacer(minLength: 8)
-                Text(spec.subtitle)
-                    .font(.caption)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                    .animation(.spring(response: 0.3, dampingFraction: 0.75), value: collapsed)
+                    .opacity(hovering || collapsed ? 1 : 0)
+                    .animation(.easeOut(duration: 0.15), value: hovering)
+                    .frame(width: 12)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.leading, 10)
+            .padding(.trailing, 8)
+            .frame(height: 26)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(hovering ? 0.05 : 0))
+                    .fill(Color.primary.opacity(hovering ? 0.045 : 0))
             )
             .contentShape(Rectangle())
             .padding(.horizontal, 6)
-            .padding(.top, 10)
-            .padding(.bottom, 2)
+            .padding(.top, 8)
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(collapsed ? "Show \(spec.title)" : "Hide \(spec.title)")
+        .help(spec.subtitle)
         .accessibilityLabel("\(spec.title), \(spec.items.count) item\(spec.items.count == 1 ? "" : "s")")
         .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
         .accessibilityHint(spec.subtitle)
@@ -87,25 +81,23 @@ struct CountBadge: View {
     let count: Int
     var body: some View {
         Text("\(count)")
-            .font(.caption.weight(.semibold).monospacedDigit())
+            .font(.system(size: 11, weight: .medium).monospacedDigit())
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(Color.primary.opacity(0.08), in: Capsule())
     }
 }
 
-/// "IN PROGRESS 4" — a quiet sub-heading inside a section, aligned with the row titles.
+/// "In progress 4" — a quiet sub-heading inside a section, aligned with the row titles.
 private struct GroupLabel: View {
     let title: String
     let count: Int
     var body: some View {
-        HStack(spacing: 6) {
-            Text(title.uppercased()).font(.caption2.weight(.semibold)).tracking(0.5)
-            Text("\(count)").font(.caption2.monospacedDigit())
+        HStack(spacing: 5) {
+            Text(title).font(.system(size: 11, weight: .medium))
+            Text("\(count)").font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
         }
         .foregroundStyle(.secondary)
         .padding(.leading, 44)
-        .padding(.top, 8)
+        .padding(.top, 6)
         .padding(.bottom, 2)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -118,6 +110,6 @@ private struct FadeInOnAppear: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .onAppear { withAnimation(.easeOut(duration: 0.16)) { shown = true } }
+            .onAppear { withAnimation(.easeOut(duration: 0.22)) { shown = true } }
     }
 }

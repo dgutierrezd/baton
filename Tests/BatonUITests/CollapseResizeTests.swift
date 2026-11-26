@@ -62,7 +62,7 @@ struct CollapseResizeTests {
         #expect(collapsed < expanded - 100)
         #expect(collapsed == fresh)          // no stale band left behind
         #expect(firstPass == collapsed)      // settles in one layout pass: the window can resize with it
-        #expect(h.window.frame.height == collapsed)
+        #expect(abs(h.window.frame.height - collapsed) < 1)   // windows snap to whole points
     }
 
     @Test func collapsingAboveTheCapKeepsTheCapThenShrinks() {
