@@ -22,7 +22,7 @@ public struct FlowRowState: Equatable {
     /// e.g. "Radio unavailable — playing built-in lo-fi".
     public var musicNote: String?
 
-    public init(phase: Phase, now: Date = Date(), todayMinutes: Int = 0, startAfterMinutes: Int = 10,
+    public init(phase: Phase, now: Date = Date(), todayMinutes: Int = 0, startAfterMinutes: Int = 5,
                 summary: String? = nil, musicOn: Bool = true, volume: Double = 0.35, musicNote: String? = nil) {
         self.phase = phase; self.now = now; self.todayMinutes = todayMinutes; self.startAfterMinutes = startAfterMinutes
         self.summary = summary; self.musicOn = musicOn; self.volume = volume; self.musicNote = musicNote

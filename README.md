@@ -75,10 +75,11 @@ scripts/bundle.sh --install && open /Applications/Baton.app
 Then in **Settings…**:
 - **GitHub** uses your `gh` login by default (no token to paste), limited to the orgs you list (default `quilthealth`).
 - **Jira** needs your site, email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens).
-- **Slack** (optional) needs a user token from an internal Slack app you create:
-  1. [api.slack.com/apps](https://api.slack.com/apps) → **Create New App → From scratch**, name it "Baton", pick your workspace. It stays internal; nothing is published.
-  2. **OAuth & Permissions → User Token Scopes**: `search:read`, `im:read`, `im:history`, `mpim:read`, `mpim:history`, `channels:history`, `groups:history`, `users:read`, `reactions:read` — plus `chat:write` only if you want to post your standup.
-  3. **Install to Workspace** (an admin may need to approve), copy the **User OAuth Token** (`xoxp-…`), paste it in **Settings → Slack**, and click **Test** ("Connected as … in …").
+- **Slack** (optional) needs a user token from a small private Slack app you create (it's only visible to you):
+  1. In **Settings → Accounts → How to connect Slack**, click **Copy manifest** (it lists every permission Baton needs).
+  2. [api.slack.com/apps](https://api.slack.com/apps) → **Create New App** → **Paste a manifest** (under *From scratch*; skip the templates and the coding-agent box) → pick your workspace → paste → **Create**.
+  3. **Install to Workspace → Allow** (an admin may need to approve). Then **OAuth & Permissions** → copy the **User OAuth Token** (`xoxp-…`, not the `xoxb-` bot token), paste it in **Settings → Slack**, and click **Test** ("Connected as … in …").
+     Scopes in the manifest: `search:read`, `im:read`, `im:history`, `mpim:read`, `mpim:history`, `channels:history`, `groups:history`, `users:read`, `reactions:read`, and `chat:write` (remove it if Baton should never post).
   4. Optionally set **Unanswered after N hours**, **Look back N days**, and a **Standup channel** (empty = Copy only).
 
 Tokens are stored in the macOS Keychain. Baton talks only to GitHub, Jira and Slack, directly from your Mac.

@@ -16,6 +16,7 @@ public struct PlanView: View {
     let screenHeight: CGFloat
 
     @Environment(\.planViewStaticList) private var staticList
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("section.collapsed.now") private var nowCollapsed = false
     @AppStorage("section.collapsed.later") private var laterCollapsed = false
     @AppStorage("section.collapsed.move") private var moveCollapsed = false
@@ -73,6 +74,10 @@ public struct PlanView: View {
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
             }
+            // A selected row that leaves hands the selection to the row that slides into its place.
+            .onChange(of: visibleItems.map(\.id)) { old, new in
+                selection = PlanSelection.reconcile(selection, old: old, new: new)
+            }
             .onAppear { focused = true }
         }
         .mergeConfirmation($mergeCandidate, merge: actions.merge)
@@ -128,11 +133,14 @@ public struct PlanView: View {
             if state.isFirstLoad {
                 LoadingSkeleton()
             } else if state.isAllClear {
+                // Opens as the last section closes, so the popover's height moves one way only.
                 AllClearView()
+                    .transition(.planRow(reduceMotion: reduceMotion))
             } else {
                 ForEach(sections) { section in
                     PlanSection(spec: section, collapsed: collapsedBinding(section.id), state: state, actions: actions,
                                 selection: selection, requestMerge: { mergeCandidate = $0 })
+                        .transition(.planRow(reduceMotion: reduceMotion))
                 }
             }
         }
@@ -175,10 +183,11 @@ public struct PlanView: View {
 
     // MARK: Keyboard
 
-    /// Rows a keyboard user can reach, top to bottom (collapsed sections are skipped).
+    /// Rows a keyboard user can reach, top to bottom (collapsed sections and rows on their way out are skipped).
     private var visibleItems: [PlanItem] {
         guard showsContent else { return [] }
         return sections.filter { !collapsedBinding($0.id).wrappedValue }.flatMap(\.items)
+            .filter { state.leaving[$0.id] == nil }
     }
 
     private var keyboardTarget: PlanItem? {
@@ -282,19 +291,7 @@ struct PlanHeader: View {
             Text(state.now, format: .dateTime.weekday(.wide).month(.abbreviated).day())
                 .font(.system(size: 13, weight: .semibold))
             Spacer(minLength: 8)
-            let blocking = state.plan.blockingCount
-            if blocking > 0 {
-                HStack(spacing: 6) {
-                    Circle().fill(Color.batonAccent).frame(width: 6, height: 6)
-                    Text("\(Text("\(blocking)").fontWeight(.semibold).foregroundStyle(.primary)) waiting on you")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-                .help("Reviews and Slack messages holding up teammates")
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(blocking) review\(blocking == 1 ? "" : "s") or message\(blocking == 1 ? "" : "s") waiting on you")
-            }
+            AlertChips(groups: state.plan.attention(now: state.now, claude: Array(state.claude.values)).groups)
             FlowHeaderButton()
         }
         .padding(.leading, 16)

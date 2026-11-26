@@ -30,6 +30,7 @@ struct PlanPopover: View {
                           slackError: model.slackError, startWork: model.startDraft, standup: model.standupDraft)
         s.finish = model.finishDraft
         s.claude = ClaudeSessions.shared.byKey
+        s.leaving = model.pending.acknowledged
         if let ai = model.ai {
             s.ai = ai.features
             // A reply drafted from Ask Baton shows there, not here.

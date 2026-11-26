@@ -31,6 +31,8 @@ public struct PlanState {
     public var finish: FinishDraft?
     /// Live status of the Claude Code sessions Start opened, by ticket key.
     public var claude: [String: ClaudeSessionStatus] = [:]
+    /// Rows you just acted on, by item id: they show what happened for a moment, then leave the list.
+    public var leaving: [String: RowExit] = [:]
 
     public init(plan: Plan = Plan(), lastRefresh: Date? = nil, refreshing: Bool = false, githubError: String? = nil,
                 jiraError: String? = nil, jiraConfigured: Bool = true, actionMessage: String? = nil,

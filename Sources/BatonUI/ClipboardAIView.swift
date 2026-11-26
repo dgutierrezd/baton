@@ -12,7 +12,6 @@ public struct ClipboardState: Equatable {
     /// Recent copies, newest first (already filtered by `query`).
     public var history: [ClipEntry]
     public var selectedID: UUID?
-    public var query: String
     /// The selected copy, as the AI reads it. Nil when nothing is selected.
     public var source: ClipSource?
     /// Why Baton won't read this copy (a password manager, something that looks like a secret).
@@ -31,11 +30,11 @@ public struct ClipboardState: Equatable {
     public var availability: AIAvailability
     public var note: String?
 
-    public init(history: [ClipEntry] = [], selectedID: UUID? = nil, query: String = "", source: ClipSource? = nil, blocked: String? = nil, suggestions: [ClipAction] = [],
+    public init(history: [ClipEntry] = [], selectedID: UUID? = nil, source: ClipSource? = nil, blocked: String? = nil, suggestions: [ClipAction] = [],
                 userLanguage: String = "English", action: ClipAction? = nil, phase: Phase = .idle, output: String = "",
                 missing: [String] = [], canPaste: Bool = false, pasteTarget: String? = nil,
                 availability: AIAvailability = .available, note: String? = nil) {
-        self.history = history; self.selectedID = selectedID; self.query = query
+        self.history = history; self.selectedID = selectedID
         self.source = source; self.blocked = blocked; self.suggestions = suggestions; self.userLanguage = userLanguage
         self.action = action; self.phase = phase; self.output = output; self.missing = missing
         self.canPaste = canPaste; self.pasteTarget = pasteTarget; self.availability = availability; self.note = note
@@ -49,7 +48,6 @@ public struct ClipboardState: Equatable {
 
 public struct ClipboardActions {
     public var select: (UUID) -> Void
-    public var setQuery: (String) -> Void
     public var remove: (UUID) -> Void
     public var clearHistory: () -> Void
     public var run: (ClipAction) -> Void
@@ -61,13 +59,13 @@ public struct ClipboardActions {
     public var addReminders: ([String]) -> Void
     public var close: () -> Void
     public var openSettings: () -> Void
-    public init(select: @escaping (UUID) -> Void = { _ in }, setQuery: @escaping (String) -> Void = { _ in },
+    public init(select: @escaping (UUID) -> Void = { _ in },
                 remove: @escaping (UUID) -> Void = { _ in }, clearHistory: @escaping () -> Void = {},
                 run: @escaping (ClipAction) -> Void = { _ in }, regenerate: @escaping () -> Void = {},
                 copy: @escaping () -> Void = {}, paste: @escaping () -> Void = {},
                 addReminders: @escaping ([String]) -> Void = { _ in }, close: @escaping () -> Void = {},
                 openSettings: @escaping () -> Void = {}) {
-        self.select = select; self.setQuery = setQuery; self.remove = remove; self.clearHistory = clearHistory
+        self.select = select; self.remove = remove; self.clearHistory = clearHistory
         self.run = run; self.regenerate = regenerate; self.copy = copy; self.paste = paste
         self.addReminders = addReminders; self.close = close; self.openSettings = openSettings
     }
@@ -78,15 +76,14 @@ public struct ClipboardAIView: View {
     let state: ClipboardState
     let actions: ClipboardActions
     @State private var unchecked: Set<Int> = []
-    @State private var query: String
-    @FocusState private var searchFocused: Bool
+    @State private var confirmClear = false
+    @FocusState private var focused: Bool
 
     public static let width: CGFloat = 600
 
     public init(state: ClipboardState, actions: ClipboardActions) {
         self.state = state
         self.actions = actions
-        _query = State(initialValue: state.query)
     }
 
     public var body: some View {
@@ -94,7 +91,7 @@ public struct ClipboardAIView: View {
             header
             Divider()
             if state.history.isEmpty {
-                Text(state.blocked ?? (state.query.isEmpty ? "Copy some text (⌘C) and it shows up here." : "No copies match “\(state.query)”."))
+                Text(state.blocked ?? "Copy some text (⌘C) and it shows up here.")
                     .font(.system(size: 12.5)).foregroundStyle(.secondary)
                     .padding(14)
             } else {
@@ -119,10 +116,21 @@ public struct ClipboardAIView: View {
         .background(.regularMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+        // The panel itself takes the keys: ↑↓ pick a copy, ⏎ pastes, Esc closes.
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(.downArrow) { move(1) }
+        .onKeyPress(.upArrow) { move(-1) }
+        .onKeyPress(.return) { actions.paste(); return .handled }
         .onExitCommand(perform: actions.close)
         .onChange(of: state.output) { unchecked = [] }
-        .onChange(of: state.query) { query = state.query }
-        .onAppear { searchFocused = true }
+        .onAppear { focused = true }
+        .confirmationDialog("Forget all \(state.history.count) copies?", isPresented: $confirmClear) {
+            Button("Forget All", role: .destructive, action: actions.clearHistory)
+        } message: {
+            Text("Baton deletes its saved clipboard history from this Mac. What's on the clipboard now stays.")
+        }
         .animation(.easeOut(duration: 0.16), value: state.phase)
     }
 
@@ -137,15 +145,12 @@ public struct ClipboardAIView: View {
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.batonWell))
                 .symbolEffect(.pulse, isActive: state.phase.isWorking)
                 .accessibilityHidden(true)
-            TextField("Search what you copied…", text: $query)
-                .textFieldStyle(.plain)
-                .font(.system(size: 16))
-                .focused($searchFocused)
-                .onChange(of: query) { actions.setQuery(query) }
-                .onSubmit(actions.paste)
-                .onKeyPress(.downArrow) { move(1) }
-                .onKeyPress(.upArrow) { move(-1) }
-                .accessibilityLabel("Search clipboard history")
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Clipboard").font(.system(size: 15, weight: .semibold))
+                Text("↑↓ to pick · ⏎ to paste · last 30 days")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
             OnDeviceBadge()
             Button(action: actions.close) {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
@@ -171,29 +176,33 @@ public struct ClipboardAIView: View {
     private var historyList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(state.history.prefix(50).enumerated()), id: \.element.id) { i, entry in
-                        HistoryRow(entry: entry, index: i, selected: entry.id == state.selectedID, now: Date(),
-                                   select: { actions.select(entry.id) }, paste: {
-                                       actions.select(entry.id)
-                                       actions.paste()
-                                   }, remove: { actions.remove(entry.id) })
-                            .id(entry.id)
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                    let now = Date()
+                    ForEach(ClipHistory.days(state.history, now: now), id: \.title) { day in
+                        Section {
+                            ForEach(day.entries) { entry in
+                                HistoryRow(entry: entry, selected: entry.id == state.selectedID, now: now,
+                                           select: { actions.select(entry.id) }, paste: {
+                                               actions.select(entry.id)
+                                               actions.paste()
+                                           }, remove: { actions.remove(entry.id) })
+                                    .id(entry.id)
+                            }
+                        } header: {
+                            DayHeader(title: day.title, count: day.entries.count)
+                        }
                     }
                 }
-                .padding(6)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 6)
             }
-            .frame(maxHeight: state.action == nil ? 300 : 150)
+            .scrollIndicators(.automatic)
+            .frame(maxHeight: state.action == nil ? 420 : 200)
             .fixedSize(horizontal: false, vertical: true)
             .onChange(of: state.selectedID) { _, id in
                 if let id { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id) } }
             }
         }
-    }
-
-    private var otherLanguages: [String] {
-        ["English", "Spanish", "French", "German", "Portuguese", "Italian", "Japanese", "Chinese"]
-            .filter { $0 != state.source?.language }
     }
 
     private var actionBar: some View {
@@ -214,20 +223,15 @@ public struct ClipboardAIView: View {
             chip(.table, key: "3")
             chip(.explain, key: "4")
             chip(.reply, key: "5")
-            Menu {
-                ForEach(otherLanguages, id: \.self) { lang in
-                    Button(lang) { actions.run(.translate(to: lang)) }
+            HStack(spacing: 3) {
+                Image(systemName: "character.bubble")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .help("Translate")
+                ForEach(Array(ClipboardAI.translationLanguages.enumerated()), id: \.element) { i, lang in
+                    translateChip(lang, key: KeyEquivalent(Character(String(6 + i))))
                 }
-            } label: {
-                Label("Translate", systemImage: "character.bubble")
-            } primaryAction: {
-                actions.run(.translate(to: state.source?.language == state.userLanguage ? "Spanish" : state.userLanguage))
             }
-            .menuStyle(.button)
-            .buttonStyle(PillButtonStyle())
-            .fixedSize()
-            .help(state.source?.language.map { $0 != state.userLanguage ? "Translate this \($0) to \(state.userLanguage)" : "Translate" }
-                  ?? "Translate")
         }
         .disabled(state.phase.isWorking)
         .padding(.horizontal, 14)
@@ -246,6 +250,21 @@ public struct ClipboardAIView: View {
         .fixedSize()
         .keyboardShortcut(key, modifiers: .command)
         .help(suggested ? "Suggested for this text (⌘\(String(key.character)))" : "⌘\(String(key.character))")
+    }
+
+    /// Translate into one language, picked by you: "EN" (English) or "ES" (Spanish).
+    private func translateChip(_ lang: String, key: KeyEquivalent) -> some View {
+        let action = ClipAction.translate(to: lang)
+        let suggested = state.suggestions.contains(action)
+        let selected = state.action == action
+        return Button { actions.run(action) } label: {
+            Text(ClipboardAI.languageCode(lang)?.uppercased() ?? lang)
+        }
+        .buttonStyle(PillButtonStyle(selected: selected, suggested: suggested && !selected))
+        .fixedSize()
+        .keyboardShortcut(key, modifiers: .command)
+        .accessibilityLabel("Translate to \(lang)")
+        .help("Translate to \(lang) (⌘\(String(key.character)))")
     }
 
     @ViewBuilder private var result: some View {
@@ -317,12 +336,12 @@ public struct ClipboardAIView: View {
                 if let note = state.note {
                     Text(note)
                 } else {
-                    Text("\(state.history.count) cop\(state.history.count == 1 ? "y" : "ies") · kept in memory until Baton quits")
+                    Text("\(state.history.count) cop\(state.history.count == 1 ? "y" : "ies") · saved on this Mac for 30 days")
                 }
             }
             .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
             if state.note == nil, !state.history.isEmpty {
-                Button("Clear", action: actions.clearHistory)
+                Button("Clear…") { confirmClear = true }
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.batonAccent)
@@ -360,10 +379,28 @@ public struct ClipboardAIView: View {
     }
 }
 
-/// One copy in the list: kind icon, the text (3 lines when selected), app and age, and ⌘1–9 to paste it.
+/// "Today 12" — a day's heading, pinned while you scroll through it.
+private struct DayHeader: View {
+    let title: String
+    let count: Int
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(title).font(.system(size: 11, weight: .semibold))
+            Text("\(count)").font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
+            Spacer()
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .background(.regularMaterial)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// One copy in the list: kind icon, the text (3 lines when selected), app and age.
 private struct HistoryRow: View {
     let entry: ClipEntry
-    let index: Int
     let selected: Bool
     let now: Date
     let select: () -> Void

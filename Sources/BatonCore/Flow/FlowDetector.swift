@@ -25,6 +25,9 @@ public struct FlowConfig: Equatable, Sendable {
     public var awayEnd: TimeInterval = 5 * 60
     /// After you stop flow yourself, auto detection waits this long before it may start again.
     public var cooldownAfterStop: TimeInterval = 30 * 60
+    /// Whole computer: every app (except `ignoredApps`) is work, so switching apps never breaks the streak;
+    /// only idling, a call or the lock screen does. Off = focus on one app (or `workApps`).
+    public var wholeComputer = false
     /// Bundle ids that count as one work context. Empty = the app you were in when the streak began.
     public var workApps: Set<String> = []
     /// Never the anchor of auto flow (calls and meetings aren't flow; the lock screen isn't work).
@@ -158,7 +161,7 @@ public enum FlowDetector {
         case .appActivated(let app):
             guard app != s.front else { return (s, nil) }
             if let change = settleAway(&s, now: now, config: config) { return (s, change) }
-            let work = workApps(s, config)
+            let work = isWork(app, s, config)
             s.front = app
             if s.anchor == nil || s.streakSince == nil {
                 // No streak yet: this app starts one (unless it's a call or the lock screen).
@@ -168,7 +171,7 @@ public enum FlowDetector {
                 }
                 return (s, nil)
             }
-            if work.contains(app) {
+            if work {
                 s.awaySince = nil   // back within the brief-switch window: streak intact
             } else {
                 if s.awaySince == nil { s.awaySince = now }
@@ -211,11 +214,12 @@ public enum FlowDetector {
         }
     }
 
-    /// The apps that keep you "in the same place": configured ones, else the streak's/flow's anchor.
-    static func workApps(_ s: FlowState, _ config: FlowConfig) -> Set<String> {
-        if !config.workApps.isEmpty { return config.workApps }
-        if let app = s.active?.app ?? s.anchor { return [app] }
-        return []
+    /// Whether `app` keeps you "in the same place": any non-ignored app on the whole computer, else the
+    /// configured work apps, else the streak's/flow's anchor.
+    static func isWork(_ app: String, _ s: FlowState, _ config: FlowConfig) -> Bool {
+        if config.wholeComputer { return !config.ignoredApps.contains(app) }
+        if !config.workApps.isEmpty { return config.workApps.contains(app) }
+        return app == (s.active?.app ?? s.anchor)
     }
 
     /// A trip away that outlasted `briefSwitch`: before flow the new app takes over the streak; in auto

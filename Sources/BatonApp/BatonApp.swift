@@ -5,6 +5,7 @@ import SwiftUI
 
 @main
 struct BatonApp: App {
+    @NSApplicationDelegateAdaptor(BatonAppDelegate.self) private var delegate
     @State private var model: BatonModel
     @State private var task: TaskWindowModel
     @State private var ai: AIController
@@ -56,7 +57,7 @@ private struct BatonMenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        MenuBarLabel(attention: model.plan.attention(), loaded: model.lastRefresh != nil,
+        MenuBarLabel(attention: model.plan.attention(claude: Array(ClaudeSessions.shared.byKey.values)), loaded: model.lastRefresh != nil,
                      flow: FlowController.shared.menuBarText)
             .task {
                 SetupChecklistController.shared.model = model
@@ -126,6 +127,21 @@ private struct WindowFrameAutosave: NSViewRepresentable {
             guard let window, window.frameAutosaveName != name else { return }
             window.setFrameUsingName(name)
             window.setFrameAutosaveName(name)
+        }
+    }
+}
+
+/// `baton://` links (Info.plist CFBundleURLTypes). `open baton://demo/news` shows a sample "something new" card.
+final class BatonAppDelegate: NSObject, NSApplicationDelegate {
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            for url in urls where url.scheme == "baton" {
+                switch url.host() {
+                case "demo": NewsPopup.shared.showDemo()
+                case "open": StatusItem.click()
+                default: break
+                }
+            }
         }
     }
 }

@@ -70,6 +70,9 @@ extension BatonModel {
         finishDraft = nil
         let key = request.issue.key
         actionMessage = request.pr == nil ? "Finishing \(key)…" : "Opening the PR for \(key)…"
+        // The ticket leaves My tickets right away (it's going to In Review); it comes back if anything fails.
+        let ids = request.moveToReview && jira != nil ? ticketRows(key) : []
+        leave(ids, RowExit(symbol: "checkmark.circle.fill", label: "Moving to In Review…"))
         Task {
             var parts: [String] = []
             do {
@@ -89,14 +92,17 @@ extension BatonModel {
                 if request.moveToReview, let jira {
                     let available = try await jira.transitions(for: key)
                     if let target = StartWork.reviewTransition(available) {
+                        if Pref.jiraStatusFilter.includes(status: target.toStatus, category: target.toCategory) { restore(ids) }
                         try await jira.transition(key, to: target)
                         parts.append("\(key) → \(target.toStatus).")
                     } else {
+                        restore(ids)
                         parts.append("\(key) has no In Review transition; move it in Jira.")
                     }
                 }
                 actionMessage = parts.joined(separator: " ")
             } catch {
+                restore(ids)
                 actionMessage = (parts + ["Couldn't finish \(key): \(error.localizedDescription)"]).joined(separator: " ")
             }
             await refresh()

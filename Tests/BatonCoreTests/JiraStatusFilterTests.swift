@@ -23,17 +23,20 @@ private func build(_ mine: [JiraIssue], _ filter: JiraStatusFilter = .default,
 }
 
 struct JiraStatusFilterTests {
-    @Test func defaultShowsToDoCategoryAndInProgressOnly() {
+    @Test func defaultShowsOnlyToDoAndInProgress() {
         let later = build(realMix).later.compactMap { $0.issue }
         #expect(later.filter { $0.status == "In Review" }.isEmpty)
-        #expect(later.map(\.status) == Array(repeating: "In Progress", count: 4) + Array(repeating: "Ready for Dev Review", count: 2))
+        // "Ready for Dev Review" is in Jira's To Do category, but it isn't "To Do": hidden.
+        #expect(later.map(\.status) == Array(repeating: "In Progress", count: 4))
     }
 
     @Test func defaultRuleMatchesInProgressCaseInsensitively() {
         let f = JiraStatusFilter.default
         #expect(f.includes(status: "in progress", category: .inProgress))
         #expect(f.includes(status: " IN PROGRESS ", category: .inProgress))
-        #expect(f.includes(status: "Backlog", category: .todo))
+        #expect(f.includes(status: "To Do", category: .todo))
+        #expect(!f.includes(status: "Backlog", category: .todo))
+        #expect(!f.includes(status: "Ready for Dev Review", category: .todo))
         #expect(!f.includes(status: "QA", category: .inProgress))
         #expect(!f.includes(status: "In Review", category: .inProgress))
     }
@@ -83,23 +86,41 @@ struct NextAndAttentionTests {
 }
 
 struct AttentionToneTests {
-    private func pr(_ n: Int, hoursAgo: Double, review: PullRequest.Review = .reviewRequired) -> PullRequest {
+    private func pr(_ n: Int, hoursAgo: Double, review: PullRequest.Review = .reviewRequired,
+                    checks: PullRequest.Checks = .passing) -> PullRequest {
         PullRequest(id: "PR_\(n)", number: n, title: "change \(n)", url: URL(string: "https://github.com/acme/web/pull/\(n)")!,
                     repo: "acme/web", author: "ana", branch: "ana/x", body: "", isDraft: false,
                     createdAt: now.addingTimeInterval(-hoursAgo * 3_600), updatedAt: now, mergedAt: nil, review: review,
-                    checks: .passing, mergeable: .mergeable, additions: 1, deletions: 1, defaultMergeMethod: "SQUASH")
+                    checks: checks, mergeable: .mergeable, additions: 1, deletions: 1, defaultMergeMethod: "SQUASH")
     }
 
     @Test func readyWhenSomethingCanMergeAndOverdueWins() {
         let ready = Planner.build(github: GitHubSnapshot(viewer: "me", mine: [pr(1, hoursAgo: 1, review: .approved)]),
                                   myIssues: [], linkedIssues: [:], now: now)
-        #expect(ready.attention(now: now) == .init(count: 1, tone: .ready))
+        #expect(ready.attention(now: now).count == 1 && ready.attention(now: now).tone == .ready)
         let freshReview = Planner.build(github: GitHubSnapshot(viewer: "me", reviewRequested: [pr(2, hoursAgo: 30)]),
                                         myIssues: [], linkedIssues: [:], now: now)
         #expect(freshReview.attention(now: now).tone == .calm)
         let stale = Planner.build(github: GitHubSnapshot(viewer: "me", reviewRequested: [pr(2, hoursAgo: 50)],
                                                          mine: [pr(1, hoursAgo: 1, review: .approved)]),
                                   myIssues: [], linkedIssues: [:], now: now)
-        #expect(stale.attention(now: now) == .init(count: 2, tone: .overdue))
+        let a = stale.attention(now: now)
+        #expect(a.count == 2 && a.tone == .overdue)
+    }
+
+    @Test func alertsSayWhatKindTheyAre() {
+        let failing = pr(3, hoursAgo: 2, checks: .failing)
+        let plan = Planner.build(github: GitHubSnapshot(viewer: "me", reviewRequested: [pr(2, hoursAgo: 5)],
+                                                        mine: [pr(1, hoursAgo: 1, review: .approved), failing]),
+                                 myIssues: [], linkedIssues: [:], now: now)
+        let claude = [ClaudeSessionStatus(key: "QL-1", phase: .planReady, since: now),
+                      ClaudeSessionStatus(key: "QL-2", phase: .working, since: now)]
+        let a = plan.attention(now: now, claude: claude)
+        #expect(a.groups.map(\.kind) == [AlertGroup.Kind.claude, .pullRequests, .reviews])
+        #expect(a.count == 4)
+        #expect(a.groups[0].detail == "QL-1: Plan ready — approve it in Terminal")
+        #expect(a.groups[1].detail == "1 ready to merge · 1 with checks failing")
+        #expect(a.groups[1].short == "2 PRs")
+        #expect(a.groups[2].detail == "1 review request")
     }
 }

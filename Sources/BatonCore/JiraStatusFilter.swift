@@ -2,8 +2,8 @@ import Foundation
 
 /// Which Jira statuses belong in "My tickets".
 ///
-/// By default: every status in Jira's To Do category, plus statuses named "In Progress".
-/// Review, QA and other in-flight statuses are left out — they're waiting on someone else.
+/// By default: only statuses named "To Do" or "In Progress". "Ready for Dev Review", backlog, review, QA and
+/// other statuses are left out.
 /// A user-chosen set of status names (case-insensitive) replaces the default rule.
 public struct JiraStatusFilter: Sendable, Equatable {
     /// Lower-cased status names, or nil for the default rule.
@@ -11,6 +11,7 @@ public struct JiraStatusFilter: Sendable, Equatable {
 
     public static let `default` = JiraStatusFilter(names: nil)
     public static let inProgressName = "in progress"
+    public static let toDoName = "to do"
 
     public static func only(_ names: some Sequence<String>) -> JiraStatusFilter {
         JiraStatusFilter(names: Set(names.map(normalize)))
@@ -28,7 +29,7 @@ public struct JiraStatusFilter: Sendable, Equatable {
     public func includes(_ issue: JiraIssue) -> Bool { includes(status: issue.status, category: issue.category) }
 
     public static func includedByDefault(status: String, category: JiraIssue.Category) -> Bool {
-        category == .todo || normalize(status) == inProgressName
+        [toDoName, inProgressName].contains(normalize(status))
     }
 
     static func normalize(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }

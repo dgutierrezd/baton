@@ -110,22 +110,125 @@ public struct Plan: Sendable, Equatable {
     /// What the menu-bar icon shows.
     public struct Attention: Sendable, Equatable {
         public enum Tone: Sendable, Equatable { case calm, ready, overdue }
-        /// Things that need you now (merges, fixes, reviews).
+        /// Everything that needs you now: the sum of `groups`.
         public let count: Int
         public let tone: Tone
-        public init(count: Int, tone: Tone) { self.count = count; self.tone = tone }
+        /// What kind of things they are (Claude, pull requests, reviews, Slack, Jira), in that order.
+        public let groups: [AlertGroup]
+        public init(count: Int, tone: Tone, groups: [AlertGroup] = []) {
+            self.count = count; self.tone = tone; self.groups = groups
+        }
     }
 
     /// Colour only when something can ship (ready) or has gone stale (overdue): a review waiting over two
-    /// days, or one of your tickets past its due date. Overdue wins.
-    public func attention(now date: Date = Date(), calendar: Calendar = .current) -> Attention {
+    /// days, or one of your tickets past its due date. Overdue wins. `claude`: the live Claude Code sessions.
+    public func attention(now date: Date = Date(), calendar: Calendar = .current,
+                          claude: [ClaudeSessionStatus] = []) -> Attention {
         let startOfToday = calendar.startOfDay(for: date)
         let staleReview = self.now.contains {
             ($0.kind == .review || $0.kind == .reReview) && date.timeIntervalSince($0.since) > Self.staleReviewAfter
         }
-        let pastDue = later.contains { ($0.issue?.due).map { $0 < startOfToday } ?? false }
-        let tone: Attention.Tone = staleReview || pastDue ? .overdue : self.now.contains { $0.kind == .merge } ? .ready : .calm
-        return Attention(count: self.now.count, tone: tone)
+        let pastDue = later.filter { ($0.issue?.due).map { $0 < startOfToday } ?? false }
+        let tone: Attention.Tone = staleReview || !pastDue.isEmpty ? .overdue : self.now.contains { $0.kind == .merge } ? .ready : .calm
+        let groups = alertGroups(claude: claude, pastDue: pastDue)
+        return Attention(count: groups.reduce(0) { $0 + $1.count }, tone: tone, groups: groups)
+    }
+
+    private func alertGroups(claude: [ClaudeSessionStatus], pastDue: [PlanItem]) -> [AlertGroup] {
+        func phrase(_ n: Int, _ one: String, _ many: String) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? one : many)" }
+        func line(_ parts: [String?]) -> String { parts.compactMap { $0 }.joined(separator: " · ") }
+        var groups: [AlertGroup] = []
+
+        let sessions = claude.filter(\.needsAttention).sorted { $0.since < $1.since }
+        if !sessions.isEmpty {
+            groups.append(AlertGroup(kind: .claude, count: sessions.count,
+                                     detail: sessions.map { "\($0.key): \($0.label)" }.joined(separator: "\n"),
+                                     howTo: "Bring Terminal forward (the Claude button on the ticket) to approve the plan or answer Claude. When it says finished, review the changes and click Finish to open the PR."))
+        }
+
+        let merges = now.filter { $0.kind == .merge }.count
+        var fixes: [String: Int] = [:]
+        for item in now { if case .fix(let reason) = item.kind { fixes[reason, default: 0] += 1 } }
+        let fixCount = fixes.values.reduce(0, +)
+        if merges + fixCount > 0 {
+            groups.append(AlertGroup(kind: .pullRequests, count: merges + fixCount,
+                                     detail: line([phrase(merges, "ready to merge", "ready to merge")]
+                                                  + fixes.sorted { $0.key < $1.key }.map { "\($0.value) with \($0.key.lowercased())" }),
+                                     howTo: "Ready ones: click Merge. The others are blocked on you: open them to fix (Why? explains failing checks, conflicts need a rebase, requested changes need a new commit)."))
+        }
+
+        let reviews = now.filter { $0.kind == .review }.count, reReviews = now.filter { $0.kind == .reReview }.count
+        if reviews + reReviews > 0 {
+            groups.append(AlertGroup(kind: .reviews, count: reviews + reReviews,
+                                     detail: line([phrase(reviews, "review request", "review requests"),
+                                                   phrase(reReviews, "re-review (new commits)", "re-reviews (new commits)")]),
+                                     howTo: "Teammates are waiting on you. Review oldest first: ⌘⏎ on the row opens the diff."))
+        }
+
+        let slack = now.filter { $0.kind == .slack }.count
+        if slack > 0 {
+            groups.append(AlertGroup(kind: .slack, count: slack,
+                                     detail: phrase(slack, "message you haven't answered", "messages you haven't answered") ?? "",
+                                     howTo: "Reply… drafts an answer; or mark it handled if you already replied elsewhere, or snooze it 2 hours."))
+        }
+
+        if !move.isEmpty || !pastDue.isEmpty {
+            groups.append(AlertGroup(kind: .jira, count: move.count + pastDue.count,
+                                     detail: line([phrase(move.count, "ticket behind its code", "tickets behind their code"),
+                                                   phrase(pastDue.count, "ticket past its due date", "tickets past their due date")]),
+                                     howTo: "Behind its code: the PR moved but the ticket didn't, so click Move. Past due: finish it or update the due date in Jira."))
+        }
+        return groups
+    }
+}
+
+/// One kind of thing that needs you, so a count says what it's made of and what to do about it.
+public struct AlertGroup: Sendable, Equatable, Identifiable {
+    public enum Kind: String, Sendable, CaseIterable {
+        case claude, pullRequests, reviews, slack, jira
+    }
+    public let kind: Kind
+    public let count: Int
+    /// What they are: "1 ready to merge · 1 failing checks".
+    public let detail: String
+    /// How to handle them.
+    public let howTo: String
+    public var id: Kind { kind }
+
+    public init(kind: Kind, count: Int, detail: String, howTo: String) {
+        self.kind = kind; self.count = count; self.detail = detail; self.howTo = howTo
+    }
+
+    public var title: String {
+        switch kind {
+        case .claude: "Claude Code"
+        case .pullRequests: "Your pull requests"
+        case .reviews: "Reviews"
+        case .slack: "Slack"
+        case .jira: "Jira"
+        }
+    }
+
+    public var symbol: String {
+        switch kind {
+        case .claude: "sparkle"
+        case .pullRequests: "arrow.triangle.pull"
+        case .reviews: "eye"
+        case .slack: "number"
+        case .jira: "ticket"
+        }
+    }
+
+    /// "2 reviews", "1 Claude session", for menus and VoiceOver.
+    public var short: String {
+        let noun: (String, String) = switch kind {
+        case .claude: ("Claude session", "Claude sessions")
+        case .pullRequests: ("PR", "PRs")
+        case .reviews: ("review", "reviews")
+        case .slack: ("Slack message", "Slack messages")
+        case .jira: ("Jira ticket", "Jira tickets")
+        }
+        return "\(count) \(count == 1 ? noun.0 : noun.1)"
     }
 }
 

@@ -4,9 +4,9 @@ import SwiftUI
 /// A titled, collapsible group of rows (optionally split into small sub-groups). Collapsed state is
 /// remembered per section by the owner.
 ///
-/// Collapsing changes the layout in one step, without animation: the `MenuBarExtra` window resizes to
-/// the new height immediately, and an animated height would lag behind it (a blank band or a jumping
-/// footer). Only the chevron turns, and revealed rows fade in — neither touches layout.
+/// Collapsing and expanding animate like rows arriving and leaving: the toggle happens inside
+/// `PlanMotion.list`, the rows open or close with `.planRow`, and `TopAnchor` follows the animated height
+/// frame by frame (a change outside `withAnimation` would jump the window, then fade — a visible flash).
 struct PlanSection: View {
     let spec: SectionSpec
     @Binding var collapsed: Bool
@@ -15,6 +15,7 @@ struct PlanSection: View {
     let selection: String?
     let requestMerge: (PullRequest) -> Void
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -24,22 +25,24 @@ struct PlanSection: View {
                     ForEach(spec.groups) { group in
                         if let title = group.title {
                             GroupLabel(title: title, count: group.items.count)
+                                .transition(.planRow(reduceMotion: reduceMotion))
                         }
                         ForEach(group.items) { item in
                             PlanRow(item: item, state: state, actions: actions, isSelected: item.id == selection,
-                                    requestMerge: requestMerge)
+                                    requestMerge: requestMerge, exit: state.leaving[item.id])
                                 .id(item.id)
+                                .transition(.planRow(reduceMotion: reduceMotion))
                         }
                     }
                 }
-                .modifier(FadeInOnAppear())
+                .transition(.planRow(reduceMotion: reduceMotion))
             }
         }
     }
 
     private var header: some View {
         Button {
-            collapsed.toggle()
+            withAnimation(PlanMotion.list(reduceMotion: reduceMotion) ?? .easeOut(duration: 0.15)) { collapsed.toggle() }
         } label: {
             HStack(spacing: 6) {
                 Text(spec.title)
@@ -104,12 +107,64 @@ private struct GroupLabel: View {
     }
 }
 
-/// Opacity-only reveal: never affects layout, so it can't fight the window resize.
-private struct FadeInOnAppear: ViewModifier {
-    @State private var shown = false
+// MARK: - Rows arriving and leaving
+
+/// Keyboard selection across list changes.
+enum PlanSelection {
+    /// Keeps the selection if its row is still there; otherwise moves to the row that took its place (the next
+    /// survivor, or the previous one at the end of the list); nil once nothing is left.
+    static func reconcile(_ selection: String?, old: [String], new: [String]) -> String? {
+        guard let selection, !new.contains(selection) else { return selection }
+        let remaining = Set(new)
+        guard let i = old.firstIndex(of: selection) else { return nil }
+        return old[(i + 1)...].first(where: remaining.contains) ?? old[..<i].last(where: remaining.contains) ?? new.first
+    }
+}
+
+/// How the list moves when rows come and go (refreshes, and rows you act on). Applied with `withAnimation`
+/// around the change to the plan, so the whole popover (and `TopAnchor`'s window) moves in one transaction.
+public enum PlanMotion {
+    /// No bounce: rows settle like a list, not a toy. Nil with Reduce Motion (rows fade in place instead).
+    public static func list(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .smooth(duration: 0.32)
+    }
+}
+
+extension AnyTransition {
+    /// A row's height opens or closes (neighbours glide, the popover follows) while its content fades.
+    /// Reduce Motion: opacity only.
+    static func planRow(reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .opacity : .modifier(active: Collapse(fraction: 0), identity: Collapse(fraction: 1))
+    }
+}
+
+/// Shows the top `fraction` of its content, fading as it closes.
+private struct Collapse: ViewModifier {
+    var fraction: CGFloat
     func body(content: Content) -> some View {
-        content
-            .opacity(shown ? 1 : 0)
-            .onAppear { withAnimation(.easeOut(duration: 0.22)) { shown = true } }
+        CollapseLayout(fraction: fraction) { content }
+            // Fades ahead of the height (and appears after it), so text never squeezes against a neighbour.
+            .opacity(Double(fraction * fraction))
+            .clipped()
+    }
+}
+
+/// Reports `fraction` of the child's height; animatable, so neighbours move with it every frame.
+private struct CollapseLayout: Layout {
+    var fraction: CGFloat
+    var animatableData: CGFloat {
+        get { fraction }
+        set { fraction = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // The child always gets its natural height (never squashed); only what we report shrinks.
+        guard let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) else { return .zero }
+        return CGSize(width: size.width, height: size.height * min(max(fraction, 0), 1))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }

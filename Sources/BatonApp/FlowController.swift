@@ -148,6 +148,7 @@ final class FlowController {
         sessions = store.append(session)
         Notifier.holding = false
         Notifier.releaseHeld()
+        NewsPopup.shared.releaseHeld()
         runShortcut(settings.endShortcut)
         guard session.minutes >= FlowSessionStore.minimumMinutes else { return }
         let text = FlowStats.summary(session, others: today, now: session.end)

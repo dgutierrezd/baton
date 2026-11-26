@@ -55,7 +55,7 @@ final class IntroWindowController {
         guard let window, window.isVisible else { return }
         self.window = nil
         if mode == .full { Pref.defaults.set(true, forKey: Pref.introSeen) }
-        let icon = Self.statusItemFrame() ?? {
+        let icon = StatusItem.frame() ?? {
             let s = NSScreen.main?.frame ?? .zero
             return NSRect(x: s.maxX - 160, y: s.maxY - 24, width: 24, height: 22)
         }()
@@ -74,14 +74,6 @@ final class IntroWindowController {
                 }
             }
         })
-    }
-
-    /// Where Baton's menu-bar item is on screen.
-    private static func statusItemFrame() -> NSRect? {
-        NSApp.windows
-            .filter { $0.className.contains("StatusBarWindow") && $0.isVisible && $0.frame.width < 400 }
-            .max { $0.frame.maxY < $1.frame.maxY }?
-            .frame
     }
 }
 

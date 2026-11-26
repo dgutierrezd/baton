@@ -388,3 +388,13 @@ struct FeatureRow: View {
         }.joined(separator: " ")
     }
 }
+
+/// The mark at rest, for places outside the intro: the app icon, the "something new" card.
+public struct BatonLogo: View {
+    let size: CGFloat
+    @Environment(\.colorScheme) private var scheme
+    public init(size: CGFloat) { self.size = size }
+    public var body: some View {
+        BatonMark(t: 10, size: size, palette: IntroPalette(scheme))
+    }
+}

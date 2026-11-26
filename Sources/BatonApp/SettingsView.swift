@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage(Pref.branchPrefix) private var branchPrefix = ""
     @AppStorage(Pref.claudePlanOnStart) private var claudePlanOnStart = true
     @AppStorage(Pref.launchSplash) private var launchSplash = true
+    @AppStorage(Pref.newsPopups) private var newsPopups = true
     @AppStorage(Pref.localRepoPath) private var localRepoPath = ""
     @AppStorage(Pref.slackThresholdHours) private var slackHours = Pref.defaultSlackThresholdHours
     @AppStorage(Pref.slackLookbackDays) private var slackDays = Pref.defaultSlackLookbackDays
@@ -85,6 +86,8 @@ struct SettingsView: View {
                         SecureField(hasGitHubToken ? "Token saved — paste to replace" : "ghp_… / github_pat_…", text: $githubToken)
                     }
                     TextField("Only these orgs", text: $orgs, prompt: Text("comma-separated, empty = all"))
+                    ConnectGuide("How to connect GitHub", intro: Self.githubIntro,
+                                 steps: githubSource == "token" ? Self.githubTokenSteps : Self.githubCLISteps)
                 }
                 Section {
                     ConnectionStatusRow(symbol: "ticket", title: "Jira", status: jiraStatus)
@@ -92,8 +95,7 @@ struct SettingsView: View {
                     TextField("Email", text: $jiraEmail, prompt: Text("you@company.com"))
                     SecureField("API token", text: $jiraToken,
                                 prompt: Text(hasJiraToken ? "Saved — paste a new one to replace" : "Paste your API token"))
-                    Link("Create an API token", destination: URL(string: "https://id.atlassian.com/manage-profile/security/api-tokens")!)
-                        .font(.caption)
+                    ConnectGuide("How to connect Jira", intro: Self.jiraIntro, expanded: !hasJiraToken, steps: Self.jiraSteps)
                 }
                 Section {
                     JiraStatusPicker(model: model)
@@ -122,15 +124,7 @@ struct SettingsView: View {
                     Stepper("Unanswered after \(slackHours) hour\(slackHours == 1 ? "" : "s")", value: $slackHours, in: 1...24)
                     Stepper("Look back \(slackDays) day\(slackDays == 1 ? "" : "s")", value: $slackDays, in: 1...14)
                     TextField("Standup channel", text: $slackChannel, prompt: Text("#standup — leave empty to only copy"))
-                    DisclosureGroup("How to connect Slack") {
-                        Text(Self.slackHelp)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Link("Open api.slack.com/apps", destination: URL(string: "https://api.slack.com/apps")!)
-                            .font(.caption)
-                    }
+                    ConnectGuide("How to connect Slack", intro: Self.slackIntro, expanded: !hasSlackToken, steps: Self.slackSteps)
                 } footer: {
                     Text("Optional. Shows DMs and @-mentions you haven't answered. Read-only: Baton never sends, reacts or marks anything read. Posting a standup always asks first.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -219,7 +213,7 @@ struct SettingsView: View {
                         ResultLine(ok: false, message: error)
                     }
                 } footer: {
-                    Text("Rewrite, summarize, to-dos, table, explain, reply and translate. Copies stay in memory only and are gone when Baton quits; password-manager copies and things that look like keys are skipped. Paste needs Accessibility permission; without it, the text goes to the clipboard for ⌘V.")
+                    Text("Rewrite, summarize, to-dos, table, explain, reply and translate. Copies are saved only on this Mac for 30 days (Clear… in the panel forgets them all; turning Clipboard off deletes them); password-manager copies and things that look like keys are skipped. Paste needs Accessibility permission; without it, the text goes to the clipboard for ⌘V.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -257,6 +251,18 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Welcome")
+                }
+                Section {
+                    Toggle(isOn: $newsPopups) {
+                        Text("Pop up when something new arrives")
+                        Text("A card drops from the menu-bar icon for a few seconds: a PR ready to merge or failing, a review request, a ticket assigned to you, a Slack message. Click it to open Baton. Held during flow.")
+                    }
+                    LabeledContent("Preview") {
+                        Button("Show example") { NewsPopup.shared.showDemo() }
+                        .buttonStyle(PillButtonStyle())
+                    }
+                } header: {
+                    Text("What's new")
                 }
                 Section("Morning brief") {
                     Stepper("Notify me after \(morningHour):00", value: $morningHour, in: 5...12)
@@ -368,11 +374,84 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
-    static let slackHelp = """
-    1. At api.slack.com/apps choose Create New App → From scratch, name it “Baton”, pick your workspace. It stays an internal app — nothing is published.
-    2. OAuth & Permissions → User Token Scopes, add: search:read, im:read, im:history, mpim:read, mpim:history, channels:history, groups:history, users:read, reactions:read — and chat:write only if you want to post your standup.
-    3. Install to Workspace (an admin may need to approve), then copy the User OAuth Token (xoxp-…) and paste it above.
+    // MARK: Connection guides
+
+    static let githubIntro = """
+    Baton reads your pull requests, reviews and checks. It only writes when you confirm: a branch on **Start…**, \
+    a PR on **Finish**, a comment on **Nudge…**
     """
+
+    static let githubCLISteps: [GuideStep] = [
+        GuideStep("Open **Terminal** and install the GitHub CLI (skip this if `gh --version` already works).",
+                  copy: ("Copy install command", "brew install gh")),
+        GuideStep("Sign in: run `gh auth login` and choose **GitHub.com → HTTPS → Login with a web browser**. Paste the one-time code GitHub shows you.",
+                  copy: ("Copy login command", "gh auth login")),
+        GuideStep("Come back here. The status above turns green with **Signed in as …** (reopen Settings if it doesn't)."),
+        GuideStep("Optional: in **Only these orgs**, list your GitHub organizations (e.g. `quilthealth`) so Baton ignores personal and open-source repos."),
+    ]
+
+    static let githubTokenSteps: [GuideStep] = [
+        GuideStep("Open GitHub's token page and click **Generate new token (classic)**.",
+                  link: ("Open GitHub tokens", URL(string: "https://github.com/settings/tokens")!)),
+        GuideStep("Name it “Baton”, pick an expiration, and tick the scopes **repo** and **read:org**. Nothing else is needed."),
+        GuideStep("Click **Generate token** and copy it (it starts with `ghp_`). GitHub shows it only once."),
+        GuideStep("If your organization uses SSO, click **Configure SSO → Authorize** next to the token, or Baton won't see work repos."),
+        GuideStep("Paste it in the field above. It's saved in your macOS Keychain."),
+    ]
+
+    static let jiraIntro = """
+    Baton shows your tickets and, when you click **Start…** or **Finish**, moves them to In Progress or In Review. \
+    You need three things: your site, your email and an API token.
+    """
+
+    static let jiraSteps: [GuideStep] = [
+        GuideStep("**Site**: the address you open Jira at, e.g. `https://quilthealth1.atlassian.net` (just the start, without `/jira/…`)."),
+        GuideStep("**Email**: the email you sign in to Atlassian with (usually your work email)."),
+        GuideStep("**API token**: open Atlassian's token page and click **Create API token** (not “with scopes”). Name it “Baton” and pick an expiry.",
+                  link: ("Open Atlassian API tokens", URL(string: "https://id.atlassian.com/manage-profile/security/api-tokens")!)),
+        GuideStep("Click **Copy** in Atlassian, paste the token in **API token** above, then click **Save & refresh** at the bottom. You'll see “Saved” and your name if it works."),
+    ]
+
+    static let slackIntro = """
+    Optional. Slack doesn't have a ready-made Baton app, so you create a small private one for yourself (2 minutes). \
+    It's only visible to you and nothing gets published.
+    """
+
+    /// Slack's "Paste a manifest" option creates the app with every permission Baton needs.
+    static let slackManifest = """
+    display_information:
+      name: Baton
+      description: Shows the Slack messages you haven't answered yet.
+    oauth_config:
+      scopes:
+        user:
+          - search:read
+          - im:read
+          - im:history
+          - mpim:read
+          - mpim:history
+          - channels:history
+          - groups:history
+          - users:read
+          - reactions:read
+          - chat:write
+    settings:
+      org_deploy_enabled: false
+      socket_mode_enabled: false
+      token_rotation_enabled: false
+    """
+
+    static let slackSteps: [GuideStep] = [
+        GuideStep("Copy Baton's app manifest. It lists the permissions Baton needs, so you don't have to pick them one by one.",
+                  copy: ("Copy manifest", slackManifest)),
+        GuideStep("Open Slack's app page and click **Create New App**. In the window that opens, choose **Paste a manifest** (under *From scratch*). Ignore the templates and the coding-agent box.",
+                  link: ("Open api.slack.com/apps", URL(string: "https://api.slack.com/apps")!)),
+        GuideStep("Pick your workspace, click **Next**, paste the manifest (replace what's there; YAML), then **Next → Create**."),
+        GuideStep("On the app's page, click **Install to Workspace → Allow**. If it says an admin must approve, request it and come back once approved."),
+        GuideStep("Open **OAuth & Permissions** in the left sidebar and copy the **User OAuth Token**: it starts with `xoxp-`. (Not the Bot token, `xoxb-`: Baton reads *your* DMs and mentions.)"),
+        GuideStep("Paste it in **User token** above and click **Test**. You should see “Connected as … in …”."),
+        GuideStep("Don't want Baton to ever post? Delete the `chat:write` line from the manifest before step 3. You'll still get Unanswered, just no **Send in thread** or standup posting."),
+    ]
 
     private var exampleBranch: String {
         StartWork.branchName(prefix: Pref.branchPrefixValue ?? model.inferredBranchPrefix ?? "you", key: "QL-123",

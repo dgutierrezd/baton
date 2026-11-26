@@ -107,7 +107,8 @@ struct StartablePlanTests {
         // QL-3 has a draft PR (still open work), so it isn't offered.
         let gh = GitHubSnapshot(viewer: "me", mine: [pr(9, branch: "me/ql-3-x", draft: true)])
         let plan = Planner.build(github: gh, myIssues: mine, linkedIssues: [:], projects: ["QL"], now: now)
-        #expect(plan.startable == ["QL-1", "QL-2", "QL-4"])
+        // QL-4 ("Ready for Dev Review") isn't in My tickets by default, so it isn't offered either.
+        #expect(plan.startable == ["QL-1", "QL-2"])
     }
 }
 

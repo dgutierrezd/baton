@@ -68,6 +68,7 @@ public struct MenuBarLabel: View {
     static func spoken(_ a: Plan.Attention, loaded: Bool) -> String {
         guard loaded else { return "Baton, loading" }
         var parts = [a.count == 0 ? "Nothing needs you" : "\(a.count) thing\(a.count == 1 ? "" : "s") need you"]
+        if !a.groups.isEmpty { parts.append(a.groups.map(\.short).joined(separator: ", ")) }
         if a.tone == .ready { parts.append("a PR is ready to merge") }
         if a.tone == .overdue { parts.append("something is overdue") }
         return "Baton, " + parts.joined(separator: ", ")

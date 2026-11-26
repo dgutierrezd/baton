@@ -33,8 +33,9 @@ public enum PopoverMetrics {
 /// The list's height is `min(its ideal height, cap)`, where the cap leaves room for the chrome. The
 /// stack reports that size for *every* proposal, so the `MenuBarExtra` window always gets the exact
 /// content height. Nothing is measured into `@State` and fed back through `.frame(height:)` (that
-/// two-pass loop is what left a stale band under collapsed sections), and nothing animates the height:
-/// the window can't follow a SwiftUI animation, so the layout changes in one step with the window.
+/// two-pass loop is what left a stale band under collapsed sections). Height changes made inside
+/// `withAnimation` (rows coming and going, sections opening and closing) are followed by `TopAnchor`
+/// frame by frame; changes outside one land in a single step with the window.
 struct PopoverStack: Layout {
     /// Visible height of the screen the popover opens on.
     var screenHeight: CGFloat

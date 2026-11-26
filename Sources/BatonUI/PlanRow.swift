@@ -12,20 +12,24 @@ struct PlanRow: View {
     var isSelected = false
     /// Asks the popover to confirm a merge (one confirmation dialog for the row, the card and ⌘⏎).
     var requestMerge: (PullRequest) -> Void = { _ in }
+    /// Set for a moment after you act on the row ("Snoozed for 2 hours"), just before it leaves the list.
+    var exit: RowExit? = nil
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: item.symbol)
+            Image(systemName: exit?.symbol ?? item.symbol)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(item.tint)
+                .foregroundStyle(exit.map(exitTint) ?? item.tint)
+                .contentTransition(.symbolEffect(.replace))
                 .frame(width: 16)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 titleText
                     .font(.system(size: 13))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(exit == nil ? .primary : .secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .accessibilityAddTraits(.isButton)
@@ -74,14 +78,25 @@ struct PlanRow: View {
         .padding(.horizontal, 6)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(.easeOut(duration: 0.2), value: exit)
+        // Reduce Motion: the row fades where it is instead of collapsing (the list then closes up at once).
+        .animation(.easeIn(duration: 0.2).delay(0.3)) { $0.opacity(reduceMotion && exit != nil ? 0 : 1) }
+        .allowsHitTesting(exit == nil)
+        .onChange(of: exit) { _, exit in
+            if let exit { AccessibilityNotification.Announcement(exit.label).post() }
+        }
         .onTapGesture { item.click(with: actions) }
         .help("Open \(item.clickTargetName(actions))")
         .contextMenu { contextMenu }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private var showsActions: Bool { hovering || isSelected }
-    private var rowTint: Color { isSelected ? Color.batonAccent.opacity(0.1) : Color.primary.opacity(hovering ? 0.05 : 0) }
+    private var showsActions: Bool { (hovering || isSelected) && exit == nil }
+    private var rowTint: Color {
+        if let exit { return exitTint(exit).opacity(0.09) }
+        return isSelected ? Color.batonAccent.opacity(0.1) : Color.primary.opacity(hovering ? 0.05 : 0)
+    }
+    private func exitTint(_ exit: RowExit) -> Color { exit.positive ? .batonPositive : .secondary }
 
     // MARK: Actions
 
@@ -237,6 +252,7 @@ struct PlanRow: View {
 
     /// "Checks failing · app#702 · QL-3002 In Review · 3d"
     private var metadata: Text {
+        if let exit { return Text(exit.label).fontWeight(.medium).foregroundStyle(exitTint(exit)) }
         if let slack = item.slack { return Text(slack.text) }
         var parts: [Text] = []
         let age = RelativeAge.compact(from: item.since, to: state.now)

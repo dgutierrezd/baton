@@ -61,6 +61,22 @@ struct ClipboardAITests {
         #expect(ClipboardAI.isPrivateApp("com.1password.1password"))
     }
 
+    @Test func translatesBetweenEnglishAndSpanish() {
+        #expect(ClipboardAI.translationTarget(for: "Spanish") == "English")
+        #expect(ClipboardAI.translationTarget(for: "English") == "Spanish")
+        #expect(ClipboardAI.translationTarget(for: nil) == "English")
+        let english = ClipSource(text: "Can you review the launch plan before 3?", language: "English")
+        #expect(ClipboardAI.suggestions(for: english, userLanguage: "Spanish").first == .translate(to: "Spanish"))
+        #expect(ClipboardAI.sourceCode(of: "Hola, ¿qué tal?", translatingTo: "English") == "es")
+        #expect(ClipboardAI.sourceCode(of: "ok", translatingTo: "English") == "es")   // too short: the other one
+        #expect(ClipboardAI.sourceCode(of: "Can you check this today?", translatingTo: "Spanish") == "en")
+        #expect(ClipboardAI.notTranslated("Hola, ¿puedes revisar el plan de lanzamiento?", into: "English"))
+        #expect(!ClipboardAI.notTranslated("Can you review the launch plan before three?", into: "English"))
+        let p = ClipboardAI.prompt(.translate(to: "English"), source: ClipSource(text: "Hola", language: "Spanish"))
+        #expect(p.transformsText && p.instructions.contains("from Spanish into English"))
+        #expect(!ClipboardAI.prompt(.summarize, source: ClipSource(text: "Hola")).transformsText)
+    }
+
     @Test func detectsLanguage() {
         #expect(ClipboardAI.language(of: "Hola, ¿puedes revisar el plan de lanzamiento antes de las tres?") == "Spanish")
         #expect(ClipboardAI.language(of: "ok") == nil)
@@ -89,13 +105,27 @@ struct ClipHistoryTests {
         #expect(h.entries[2].app == "Mail")
     }
 
-    @Test func searchesAllWordsAnyCase() {
-        var h = ClipHistory()
-        h.add("Pricing deck for Ana", app: "Notes"); h.add("https://acme.com/q3", app: "Safari"); h.add("café menu", app: nil)
-        #expect(h.matching("ana DECK").map(\.text) == ["Pricing deck for Ana"])
-        #expect(h.matching("safari").count == 1)
-        #expect(h.matching("cafe").count == 1)
-        #expect(h.matching("").count == 3)
+    @Test func keepsThirtyDaysAndGroupsByDay() throws {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = .gmt
+        let now = Date(timeIntervalSince1970: 1_800_000_000)   // a Friday, 08:00 UTC
+        let old = ClipEntry(text: "old", app: nil, date: now.addingTimeInterval(-31 * 86_400))
+        let lastWeek = ClipEntry(text: "last week", app: nil, date: now.addingTimeInterval(-10 * 86_400))
+        let yesterday = ClipEntry(text: "yesterday", app: nil, date: now.addingTimeInterval(-86_400))
+        let today = ClipEntry(text: "today", app: nil, date: now.addingTimeInterval(-3_600))
+        let h = ClipHistory(entries: [old, yesterday, today, lastWeek], now: now)
+        #expect(h.entries.map(\.text) == ["today", "yesterday", "last week"])
+        let days = ClipHistory.days(h.entries, now: now, calendar: cal)
+        #expect(days.map(\.title).prefix(2) == ["Today", "Yesterday"])
+        #expect(days.count == 3 && days[2].entries.map(\.text) == ["last week"])
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ClipHistoryStore(file: dir.appendingPathComponent("history.json"))
+        let huge = ClipEntry(text: String(repeating: "x", count: ClipHistoryStore.maxSavedChars + 1), app: nil, date: now)
+        try store.save(h.entries + [huge])
+        #expect(store.load() == h.entries)
+        let perms = try FileManager.default.attributesOfItem(atPath: store.file.path)[.posixPermissions] as? Int
+        #expect(perms == 0o600)
     }
 
     @Test func kinds() {

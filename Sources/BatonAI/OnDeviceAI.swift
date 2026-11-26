@@ -47,7 +47,9 @@ public struct FoundationModelsGenerator: TextGenerating {
                     return
                 }
                 do {
-                    let session = LanguageModelSession(tools: tools, instructions: prompt.instructions)
+                    let model = prompt.transformsText ? SystemLanguageModel(guardrails: .permissiveContentTransformations)
+                                                      : SystemLanguageModel.default
+                    let session = LanguageModelSession(model: model, tools: tools, instructions: prompt.instructions)
                     let stream = session.streamResponse(to: prompt.prompt, options: Self.options(prompt))
                     for try await snapshot in stream {
                         continuation.yield(snapshot.content)

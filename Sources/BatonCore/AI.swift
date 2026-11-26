@@ -10,12 +10,22 @@ public struct AIPrompt: Sendable, Equatable {
     public var prompt: String
     /// 0…1; nil = the model's default. Regenerate asks for more variety.
     public var temperature: Double?
-    public init(instructions: String, prompt: String, temperature: Double? = nil) {
+    /// Rewrites/translates the user's own text: the model uses guardrails meant for transforming content
+    /// (the default ones block translating ordinary text that merely mentions sensitive topics).
+    public var transformsText: Bool
+    public init(instructions: String, prompt: String, temperature: Double? = nil, transformsText: Bool = false) {
         self.instructions = instructions; self.prompt = prompt; self.temperature = temperature
+        self.transformsText = transformsText
     }
 
     /// Rough size of the whole request, for budget checks.
     public var estimatedTokens: Int { PromptBudget.tokens(instructions) + PromptBudget.tokens(prompt) }
+}
+
+/// A dedicated translator (Apple's Translation framework). Languages are BCP-47 codes ("en", "es").
+/// Returns nil when it can't translate this pair on this Mac (not installed, unsupported, same language).
+public protocol TextTranslating: Sendable {
+    func translate(_ text: String, from source: String, to target: String) async throws -> String?
 }
 
 /// Whether Apple Intelligence can run here, with a user-facing reason when it can't.

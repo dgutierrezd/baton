@@ -90,6 +90,19 @@ let scenarios: [Scenario] = [
         s.actionMessage = "Created sam/acme-331-investigate-slow-cold-start-on from main. ACME-331 → In Progress. Copied the git switch command; paste it in Terminal."
         return s
     }(), screen: roomy),
+    // Rows you just acted on, a moment before they close up (merge, Slack snooze and handled).
+    Scenario(name: "leaving", state: {
+        var s = loaded(SampleData.medium)
+        s.actionMessage = "Merging web#1412…"
+        let rows = SampleData.medium.now
+        if let merge = rows.first(where: { $0.kind == .merge }) {
+            s.leaving[merge.id] = RowExit(symbol: "checkmark.circle.fill", label: "Merging…")
+        }
+        let slack = rows.filter { $0.kind == .slack }
+        if let first = slack.first { s.leaving[first.id] = RowExit(symbol: "moon.zzz.fill", label: "Snoozed for 2 hours", positive: false) }
+        if slack.count > 1 { s.leaving[slack[1].id] = RowExit(symbol: "checkmark.circle.fill", label: "Marked handled") }
+        return s
+    }(), screen: roomy),
     Scenario(name: "empty", state: PlanState(lastRefresh: now.addingTimeInterval(-300), now: now)),
     Scenario(name: "loading", state: PlanState(refreshing: true, now: now)),
     Scenario(name: "errors", state: PlanState(
@@ -235,6 +248,14 @@ MainActor.assumeIsolated {
     // `BatonPreview <dir> flow` renders only the Flow guard row (FlowPreviews.swift).
     if args.count > 2, args[2] == "flow" {
         renderFlowPreviews()
+        exit(0)
+    }
+    if args.count > 2, args[2] == "appicon" {
+        do { try renderAppIcon() } catch { print("failed: \(error)"); exit(1) }
+        exit(0)
+    }
+    if args.count > 2, args[2] == "news" {
+        renderNewsPreviews()
         exit(0)
     }
     if args.count > 2, args[2] == "intro" {

@@ -3,6 +3,7 @@ import BatonCore
 import BatonUI
 import Foundation
 import Observation
+import SwiftUI
 
 /// Settings keys (non-secret values live in UserDefaults, tokens in the Keychain).
 enum Pref {
@@ -39,6 +40,7 @@ enum Pref {
     static let aiClipboard = "aiClipboard"         // Clipboard history + AI
     static let clipboardHotKey = "clipboardHotKey" // ClipboardHotKey raw value
     static let askHotKey = "askHotKey"                 // AskHotKey raw value
+    static let newsPopups = "newsPopups"               // a card under the menu-bar icon when something new arrives
 
     static let defaultJiraSite = "https://quilthealth1.atlassian.net"
     static let defaultStartRepo = "quilthealth/platform"
@@ -127,7 +129,10 @@ enum Pref {
 @MainActor
 @Observable
 final class BatonModel {
+    /// What the popover shows: the last built plan minus rows you just acted on (`pending`).
     private(set) var plan = Plan()
+    /// Rows you just snoozed, merged or finished: they leave before the network confirms (PendingRemovals).
+    private(set) var pending = PendingRemovals()
     private(set) var lastRefresh: Date?
     private(set) var refreshing = false
     private(set) var githubError: String?
@@ -160,6 +165,13 @@ final class BatonModel {
     @ObservationIgnored private var slackCanPostCache: Bool?
     /// Last fetch, kept so a status-filter change re-plans without hitting the network.
     @ObservationIgnored private var lastFetch: (github: GitHubSnapshot, mine: [JiraIssue], linked: [String: JiraIssue])?
+    /// The plan as fetched, before `pending` hides anything.
+    @ObservationIgnored private var builtPlan = Plan()
+    /// Plan items already on screen or announced this session (PlanNewsDetector).
+    @ObservationIgnored private var seenItems: Set<String> = []
+    /// Sources whose first load has happened: that load seeds `seenItems` instead of announcing everything.
+    @ObservationIgnored private var seededNews: Set<NewsSource> = []
+    enum NewsSource { case github, slack }
 
     // Slack: everything stays in memory except the snooze/handled keys (no message text is stored or logged).
     @ObservationIgnored private var slackItems: [SlackItem] = []
@@ -249,14 +261,15 @@ final class BatonModel {
 
         lastFetch = (snapshot, myIssues, linked)
         if jira != nil && jiraError == nil { jiraStatusOptions = JiraStatusOption.collect(from: myIssues) }
-        replan()
+        replan(announcing: .github)
         lastRefresh = Date()
         maybeSendMorningBrief()
         Task { await refreshSlack() }
     }
 
-    /// Rebuilds the plan from the last fetch (e.g. after the status filter changes).
-    func replan() {
+    /// Rebuilds the plan from the last fetch (e.g. after the status filter changes). `announcing`: fresh data
+    /// from that source, so anything new pops up under the menu-bar icon (NewsPopup).
+    func replan(announcing source: NewsSource? = nil) {
         let filter = Pref.jiraStatusFilter
         jiraStatusesAreDefault = filter.isDefault
         guard let f = lastFetch else { return }
@@ -264,7 +277,62 @@ final class BatonModel {
                                   jiraStatuses: filter, slack: SlackRadar.visible(slackItems, hidden: slackHidden, now: Date()))
         // Jira in the popover is only To Do + In Progress: no "Done — move it" section.
         built.move = []
-        plan = built
+        builtPlan = built
+        pending.settle(with: built)
+        publish()
+        noticeNews(in: built, from: source)
+    }
+
+    /// Only fresh fetches announce: a status-filter change or a snooze just marks what's visible as seen. Each
+    /// source's first load (launch, or a newly connected account) is seeded silently.
+    private func noticeNews(in built: Plan, from source: NewsSource?) {
+        guard let source, seededNews.contains(source) else {
+            if let source { seededNews.insert(source) }
+            seenItems.formUnion(PlanNewsDetector.ids(in: built))
+            return
+        }
+        let (news, seen) = PlanNewsDetector.news(in: built, seen: seenItems)
+        seenItems = seen
+        guard !news.isEmpty, Pref.bool(Pref.newsPopups, default: true) else { return }
+        NewsPopup.shared.show(news)
+    }
+
+    // MARK: - Leaving rows
+
+    /// How long a row shows what happened ("Snoozed for 2 hours") before it collapses.
+    static let acknowledgeFor: Duration = .milliseconds(600)
+
+    /// Every change to the rows goes through here, animated: leaving rows close up, new ones open, the popover
+    /// follows. Reduce Motion: no movement (rows you act on fade in place first, PlanRow).
+    private func publish() {
+        let next = pending.apply(to: builtPlan)
+        guard next != plan else { return }
+        withAnimation(PlanMotion.list(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) { plan = next }
+    }
+
+    /// Optimistic removal: the rows show `exit` at once, then leave; `restore` brings them back if the action fails.
+    func leave(_ ids: [String], _ exit: RowExit) {
+        guard !ids.isEmpty else { return }
+        for id in ids { pending.acknowledge(id, exit) }
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.acknowledgeFor)
+            guard let self else { return }
+            for id in ids { self.pending.hide(id) }
+            self.publish()
+        }
+    }
+
+    func restore(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        for id in ids { pending.restore(id) }
+        publish()
+    }
+
+    /// A ticket's rows, unless the status it's moving to still shows in My tickets (then it just regroups on refresh).
+    func ticketRows(_ key: String, movingTo status: String? = nil, category: JiraIssue.Category = .inProgress) -> [String] {
+        if let status, Pref.jiraStatusFilter.includes(status: status, category: category) { return [] }
+        return builtPlan.items.filter { $0.issue?.key == key && ($0.kind == .work || $0.kind == .move(to: .done)
+                                                                    || $0.kind == .move(to: .inProgress)) }.map(\.id)
     }
 
     // MARK: - Slack (read-only)
@@ -323,7 +391,7 @@ final class BatonModel {
         } catch {
             slackError = "\(error)"
         }
-        replan()
+        replan(announcing: slackError == nil ? .slack : nil)
     }
 
     func openSlack(_ item: SlackItem) {
@@ -339,14 +407,20 @@ final class BatonModel {
         }
     }
 
-    func snoozeSlack(_ item: SlackItem) { hideSlack(item, for: Self.snooze) }
-    func markSlackHandled(_ item: SlackItem) { hideSlack(item, for: Self.handledFor) }
+    func snoozeSlack(_ item: SlackItem) {
+        hideSlack(item, for: Self.snooze, RowExit(symbol: "moon.zzz.fill", label: "Snoozed for 2 hours", positive: false))
+    }
+    func markSlackHandled(_ item: SlackItem) {
+        hideSlack(item, for: Self.handledFor, RowExit(symbol: "checkmark.circle.fill", label: "Marked handled"))
+    }
 
-    private func hideSlack(_ item: SlackItem, for duration: TimeInterval) {
+    /// Saved at once; the row shows `exit`, then leaves (the next replan drops it for good).
+    private func hideSlack(_ item: SlackItem, for duration: TimeInterval, _ exit: RowExit) {
         slackHidden = SlackRadar.pruned(slackHidden, now: Date())
         slackHidden[item.id] = Date().addingTimeInterval(duration)
         Pref.setSlackHidden(slackHidden)
-        replan()
+        let ids = builtPlan.items.filter { $0.slack?.id == item.id }.map(\.id)
+        if ids.isEmpty { replan() } else { leave(ids, exit) }
     }
 
     /// Checks a Slack token (the pasted one, else the saved one). Returns a user-facing result line.
@@ -556,12 +630,16 @@ final class BatonModel {
     func merge(_ pr: PullRequest) {
         guard let github else { return }
         actionMessage = "Merging \(pr.shortName)…"
+        // The PR's rows leave now; GitHub's search can lag a merge, so they stay hidden until it catches up.
+        let ids = builtPlan.items.filter { $0.pr?.id == pr.id }.map(\.id)
+        leave(ids, RowExit(symbol: "checkmark.circle.fill", label: "Merging…"))
         Task {
             do {
                 try await github.merge(pr)
                 actionMessage = "Merged \(pr.shortName) (\(pr.defaultMergeMethod.lowercased()))."
                 await refresh()
             } catch {
+                restore(ids)
                 actionMessage = "Couldn't merge \(pr.shortName): \(error)"
             }
         }
@@ -578,6 +656,8 @@ final class BatonModel {
     func move(_ issue: JiraIssue, with transition: JiraTransition) {
         guard let jira else { return }
         actionMessage = "Moving \(issue.key) to \(transition.toStatus)…"
+        let ids = ticketRows(issue.key, movingTo: transition.toStatus, category: transition.toCategory)
+        leave(ids, RowExit(symbol: "checkmark.circle.fill", label: "Moving to \(transition.toStatus)…"))
         Task {
             do {
                 try await jira.transition(issue.key, to: transition)
@@ -585,6 +665,7 @@ final class BatonModel {
                 transitions[issue.key] = nil
                 await refresh()
             } catch {
+                restore(ids)
                 actionMessage = "Couldn't move \(issue.key): \(error)"
             }
         }
@@ -594,15 +675,25 @@ final class BatonModel {
     func finish(_ issue: JiraIssue) {
         guard let jira else { actionMessage = "Connect Jira in Settings first."; return }
         actionMessage = "Finishing \(issue.key)…"
+        let ids = ticketRows(issue.key)
+        leave(ids, RowExit(symbol: "checkmark.circle.fill", label: "Moving to In Review…"))
         Task {
             do {
                 let available = try await jira.transitions(for: issue.key)
                 guard let target = StartWork.reviewTransition(available) else {
+                    restore(ids)
                     actionMessage = "\(issue.key) has no In Review transition (available: \(available.map(\.toStatus).joined(separator: ", ")))."
                     return
                 }
-                move(issue, with: target)
+                // Still listed in that status? Then the row stays and regroups on refresh.
+                if Pref.jiraStatusFilter.includes(status: target.toStatus, category: target.toCategory) { restore(ids) }
+                actionMessage = "Moving \(issue.key) to \(target.toStatus)…"
+                try await jira.transition(issue.key, to: target)
+                actionMessage = "\(issue.key) → \(target.toStatus)"
+                transitions[issue.key] = nil
+                await refresh()
             } catch {
+                restore(ids)
                 actionMessage = "Couldn't finish \(issue.key): \(error)"
             }
         }

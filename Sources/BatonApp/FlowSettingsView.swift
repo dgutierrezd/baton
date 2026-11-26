@@ -27,7 +27,7 @@ struct FlowSettingsSection: View {
                 Text("Off").tag(FlowMode.off.rawValue)
             }
             if mode == FlowMode.auto.rawValue {
-                Stepper("Start after \(startAfter) min in one app", value: $startAfter, in: FlowSettings.startAfterRange)
+                Stepper("Start after \(startAfter) min of activity on the Mac", value: $startAfter, in: FlowSettings.startAfterRange)
             }
             Toggle("Play music during flow", isOn: $musicOn)
             if musicOn {

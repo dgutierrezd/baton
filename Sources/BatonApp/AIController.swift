@@ -19,6 +19,8 @@ final class AIController {
     private(set) var replyInAsk = false
 
     @ObservationIgnored let model: any TextGenerating
+    /// Apple Translation for installed language pairs; the model translates the rest.
+    @ObservationIgnored let translator: (any TextTranslating)?
     @ObservationIgnored private unowned let app: BatonModel
     @ObservationIgnored private var panelTask: Task<Void, Never>?
     @ObservationIgnored private var askTask: Task<Void, Never>?
@@ -29,9 +31,11 @@ final class AIController {
     /// The Clipboard AI panel (set by it).
     @ObservationIgnored weak var clipboardPanel: ClipboardPanelController?
 
-    init(app: BatonModel, model: any TextGenerating = OnDeviceAI.make()) {
+    init(app: BatonModel, model: any TextGenerating = OnDeviceAI.make(),
+         translator: (any TextTranslating)? = SystemTranslator.make()) {
         self.app = app
         self.model = model
+        self.translator = translator
         app.ai = self
     }
 

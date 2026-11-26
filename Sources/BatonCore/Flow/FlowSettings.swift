@@ -27,7 +27,7 @@ public struct FlowSettings: Equatable, Sendable {
     public static let manualDurations: [TimeInterval] = [25 * 60, 50 * 60]
 
     public var mode: FlowMode = .auto
-    public var startAfterMinutes = 10
+    public var startAfterMinutes = 5
     public var musicOn = true
     public var musicSource: FlowMusicSource = .builtIn
     public var radioURL = FlowSettings.defaultRadioURL
@@ -77,6 +77,7 @@ public struct FlowSettings: Equatable, Sendable {
         var c = FlowConfig()
         c.mode = mode
         c.startAfter = TimeInterval(startAfterMinutes * 60)
+        c.wholeComputer = true
         return c
     }
 

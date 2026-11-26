@@ -190,6 +190,40 @@ struct FlowDetectorTests {
         #expect(run.started == nil)
     }
 
+    @Test func wholeComputerStartsAfterFiveActiveMinutesAcrossApps() {
+        var run = Run()
+        run.config = FlowSettings.standard.detectorConfig
+        run.send(.appActivated("editor"), 0)
+        for i in 0..<8 {   // hopping between apps every 30 s, more than a switching storm
+            run.send(.appActivated(i.isMultiple(of: 2) ? "browser" : "terminal"), 0.5 + Double(i) * 0.5)
+        }
+        run.work(0, 4.75)
+        #expect(run.started == nil)
+        run.work(5, 5)
+        #expect(run.started?.start == at(0))
+        run.send(.appActivated("slack"), 6)
+        run.work(6, 20)
+        #expect(run.state.inFlow)
+    }
+
+    @Test func wholeComputerStillEndsOnIdleAndCalls() {
+        var run = Run()
+        run.config = FlowSettings.standard.detectorConfig
+        run.send(.appActivated("editor"), 0)
+        run.work(0, 6)
+        #expect(run.state.inFlow)
+        run.send(.appActivated("us.zoom.xos"), 6.1)
+        run.work(6.25, 11.5)
+        #expect(run.ended?.1 == .leftWorkApps)
+
+        var idle = Run()
+        idle.config = FlowSettings.standard.detectorConfig
+        idle.send(.appActivated("editor"), 0)
+        idle.work(0, 6)
+        idle.send(.tick(idle: 300), 11)
+        #expect(idle.ended?.1 == .idle)
+    }
+
     @Test func offModeOnlyStartsWhenAsked() {
         var run = Run()
         run.config.mode = .off
@@ -274,9 +308,9 @@ struct FlowSettingsTests {
     @Test func unsetKeysReadAsTheDefaultsTheUIShows() {
         let s = FlowSettings.read(defaults())
         #expect(s == FlowSettings.standard)
-        #expect(s.mode == .auto && s.startAfterMinutes == 10 && s.musicOn && s.musicSource == .builtIn)
+        #expect(s.mode == .auto && s.startAfterMinutes == 5 && s.musicOn && s.musicSource == .builtIn)
         #expect(s.volume == 0.35 && s.radioURL == "https://stream.zeno.fm/0r0xa792kwzuv" && s.notifyOnEnd)
-        #expect(s.detectorConfig.startAfter == 600)
+        #expect(s.detectorConfig.startAfter == 300 && s.detectorConfig.wholeComputer)
     }
 
     @Test func storedValuesAreReadAndCleaned() {
