@@ -303,7 +303,7 @@ public struct StandupDraft: Sendable, Equatable {
 
 extension String {
     /// "Add Share" → "add Share", but keeps acronyms like "CSV export" or "iOS".
-    var lowercasedFirst: String {
+    public var lowercasedFirst: String {
         guard let first = first else { return self }
         let word = prefix { !$0.isWhitespace }
         if word.count > 1, word.dropFirst().contains(where: \.isUppercase) { return self }

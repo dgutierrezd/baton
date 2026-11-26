@@ -34,6 +34,7 @@ struct BatonApp: App {
             SettingsView(model: model, ask: ask)
         }
         .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar)
 
         // One window, one ticket at a time; the switcher in its toolbar changes the ticket.
         Window("Task", id: TaskWindowScene.id) {
@@ -58,8 +59,14 @@ private struct BatonMenuBarLabel: View {
         MenuBarLabel(attention: model.plan.attention(), loaded: model.lastRefresh != nil,
                      flow: FlowController.shared.menuBarText)
             .task {
+                SetupChecklistController.shared.model = model
+                SetupChecklistController.shared.openSettings = {
+                    openWindow(id: "settings")
+                    NSApp.activate()
+                }
                 IntroWindowController.shared.showOnLaunch()
                 FlowController.shared.start()
+                ClaudeSessions.shared.start()
                 task.showWindow = {
                     openWindow(id: TaskWindowScene.id)
                     NSApp.activate()

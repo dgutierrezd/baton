@@ -28,6 +28,8 @@ struct PlanPopover: View {
                           jiraConfigured: model.jiraConfigured, actionMessage: model.actionMessage,
                           transitions: model.transitions, jiraStatusesAreDefault: model.jiraStatusesAreDefault,
                           slackError: model.slackError, startWork: model.startDraft, standup: model.standupDraft)
+        s.finish = model.finishDraft
+        s.claude = ClaudeSessions.shared.byKey
         if let ai = model.ai {
             s.ai = ai.features
             // A reply drafted from Ask Baton shows there, not here.

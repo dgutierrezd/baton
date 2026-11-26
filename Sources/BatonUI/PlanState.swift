@@ -27,6 +27,10 @@ public struct PlanState {
     public var reply: ReplyPanelState?
     public var nudge: NudgePanelState?
     public var why: WhyPanelState?
+    /// The Finish sheet (open a PR + move to In Review), while open.
+    public var finish: FinishDraft?
+    /// Live status of the Claude Code sessions Start opened, by ticket key.
+    public var claude: [String: ClaudeSessionStatus] = [:]
 
     public init(plan: Plan = Plan(), lastRefresh: Date? = nil, refreshing: Bool = false, githubError: String? = nil,
                 jiraError: String? = nil, jiraConfigured: Bool = true, actionMessage: String? = nil,
@@ -40,7 +44,7 @@ public struct PlanState {
     }
 
     /// A sheet (Start or Standup) replaces the list while open.
-    public var hasPanel: Bool { startWork != nil || standup != nil || reply != nil || nudge != nil || why != nil }
+    public var hasPanel: Bool { startWork != nil || standup != nil || reply != nil || nudge != nil || why != nil || finish != nil }
 
     /// Nothing loaded yet and nothing failed: show the skeleton.
     public var isFirstLoad: Bool { lastRefresh == nil && githubError == nil }
@@ -96,6 +100,12 @@ public struct PlanActions {
     public var openWhy: (PullRequest) -> Void = { _ in }
     /// Rewrites the standup on-device (the panel keeps your text if a reference would be lost).
     public var polishStandup: (String) -> Void = { _ in }
+    /// Opens the Finish sheet for an In Progress ticket.
+    public var prepareFinish: (JiraIssue) -> Void = { _ in }
+    /// Pushes, opens the PR and moves the ticket, as confirmed in the sheet.
+    public var confirmFinish: (FinishRequest) -> Void = { _ in }
+    /// Brings forward the Terminal where Claude runs.
+    public var openTerminal: () -> Void = {}
 
     public init(refresh: @escaping () -> Void, merge: @escaping (PullRequest) -> Void,
                 loadTransitions: @escaping (JiraIssue) -> Void, move: @escaping (JiraIssue, JiraTransition) -> Void,

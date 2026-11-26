@@ -177,18 +177,25 @@ public enum ClaudePlan {
     /// Single-quotes a value for zsh.
     static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-    /// The `.command` file Terminal runs: switch to the branch, then start Claude Code in plan mode.
-    public static func script(folder: String, branch: String, promptFile: String, name: String) -> String {
-        """
+    /// The `.command` file Terminal runs: switch to the branch, then start Claude Code in plan mode with Baton's hooks
+    /// (`--settings`), so the popover can show the session's status. Marks launch and exit for that status too.
+    public static func script(folder: String, branch: String, promptFile: String, name: String, key: String,
+                              statusRoot: String, settingsFile: String) -> String {
+        let dir = "\(statusRoot)/\(key)"
+        return """
         #!/bin/zsh -l
         # Opened by Baton's Start. Delete any time.
+        export BATON_TICKET=\(quote(key))
+        rm -rf \(quote(dir)) && mkdir -p \(quote(dir))
+        print -r -- '{"hook_event_name":"BatonLaunched"}' > \(quote(dir))/0.launched
         cd \(quote(folder)) || { echo "Baton: can't open \(folder)"; exit 1; }
         clear
         echo "Baton → \(name): switching to \(branch)…"
         if ! { git fetch origin --quiet && git switch \(quote(branch)); }; then
           echo "⚠️  Couldn't switch to \(branch) (uncommitted changes?). Claude will plan from the current branch."
         fi
-        exec claude --permission-mode plan --name \(quote(name)) "$(cat \(quote(promptFile)))"
+        claude --permission-mode plan --name \(quote(name)) --settings \(quote(settingsFile)) "$(cat \(quote(promptFile)))"
+        print -r -- '{"hook_event_name":"BatonEnded"}' > "$(mktemp \(quote(dir))/$(date +%s).XXXXXX)"
         """
     }
 }

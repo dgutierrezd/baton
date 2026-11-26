@@ -36,17 +36,11 @@ public struct AISettingsSection: View {
 
     public var body: some View {
         Section {
-            HStack(spacing: 10) {
-                Label {
-                    Text(availability.isAvailable ? "Apple Intelligence is available" : availability.message)
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: availability.isAvailable ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                        .foregroundStyle(availability.isAvailable ? .green : .orange)
-                }
-                Spacer()
+            ConnectionStatusRow(symbol: "sparkles", title: "Apple Intelligence",
+                                status: availability.isAvailable ? .connected("Available — Baton's AI runs on this Mac")
+                                                                 : .notConnected(availability.message)) {
                 if !availability.isAvailable {
-                    Button("Open Settings…", action: openSystemSettings).controlSize(.small)
+                    Button("Open Settings…", action: openSystemSettings).buttonStyle(PillButtonStyle())
                 }
             }
             Toggle("Reply… drafts answers to unanswered Slack messages", isOn: $reply)
@@ -62,12 +56,10 @@ public struct AISettingsSection: View {
                 }
                 .onChange(of: hotKey) { applyHotKey() }
                 if let hotKeyError {
-                    Label(hotKeyError, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout)
+                    ResultLine(ok: false, message: hotKeyError)
                 }
                 Toggle("Voice input in Ask Baton (transcribed on this Mac)", isOn: $voice)
             }
-        } header: {
-            Text("AI (on-device)")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 OnDeviceBadge(long: true)

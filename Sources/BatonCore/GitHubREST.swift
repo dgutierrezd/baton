@@ -39,6 +39,26 @@ public struct GitHubREST: Sendable {
         try Self.check(status, data)
     }
 
+    /// Opens a pull request. Returns its number and web URL.
+    public func createPull(repo: String, head: String, base: String, title: String, body: String, draft: Bool) async throws -> (number: Int, url: URL) {
+        let (status, data) = try await request("POST", "repos/\(repo)/pulls",
+                                               body: ["title": title, "head": head, "base": base, "body": body, "draft": draft])
+        try Self.check(status, data)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any], let number = obj["number"] as? Int,
+              let html = obj["html_url"] as? String, let url = URL(string: html) else { throw GitHubClient.Failure.malformed }
+        return (number, url)
+    }
+
+    /// Commit subjects on `head` that aren't on `base` (GitHub's compare), oldest first.
+    public func compareCommits(repo: String, base: String, head: String) async throws -> [String] {
+        let (status, data) = try await request("GET", "repos/\(repo)/compare/\(Self.encode(base))...\(Self.encode(head))")
+        try Self.check(status, data)
+        let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let commits = obj?["commits"] as? [[String: Any]] ?? []
+        return commits.compactMap { (($0["commit"] as? [String: Any])?["message"] as? String)?
+            .split(separator: "\n", maxSplits: 1).first.map(String.init) }
+    }
+
     func request(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> (Int, Data) {
         guard let url = URL(string: path, relativeTo: Self.api) else { throw GitHubClient.Failure.malformed }
         var req = URLRequest(url: url, timeoutInterval: 30)

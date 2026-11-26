@@ -132,7 +132,7 @@ final class BatonModel {
     private(set) var refreshing = false
     private(set) var githubError: String?
     private(set) var jiraError: String?
-    private(set) var actionMessage: String?
+    var actionMessage: String?
     /// Jira transitions loaded for the ticket being moved.
     private(set) var transitions: [String: [JiraTransition]] = [:]
     /// Distinct statuses on your open issues from the last fetch (for the Settings picker).
@@ -142,6 +142,8 @@ final class BatonModel {
     /// The Start sheet / Standup sheet, while open.
     private(set) var startDraft: StartWorkDraft?
     private(set) var standupDraft: StandupDraft?
+    /// The Finish sheet (FinishFlow.swift).
+    var finishDraft: FinishDraft?
 
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var projectKeys: Set<String> = []
@@ -192,7 +194,7 @@ final class BatonModel {
 
     // MARK: - Clients
 
-    private var githubToken: String? {
+    var githubToken: String? {
         let source = Pref.defaults.string(forKey: Pref.githubSource) ?? "cli"
         return source == "token" ? Keychain.get(Pref.githubTokenAccount) : GitHubCLI.token()
     }
@@ -203,7 +205,7 @@ final class BatonModel {
         Keychain.get(Pref.slackTokenAccount).map { SlackClient(token: $0) }
     }
 
-    private var jira: JiraClient? {
+    var jira: JiraClient? {
         guard let site = URL(string: Pref.jiraSiteValue),
               let email = Pref.defaults.string(forKey: Pref.jiraEmail)?.trimmingCharacters(in: .whitespaces), !email.isEmpty,
               let token = Keychain.get(Pref.jiraTokenAccount) else { return nil }
@@ -445,15 +447,16 @@ final class BatonModel {
 
     /// Writes the prompt and a `.command` script, then opens it in Terminal: a new Claude Code session in plan mode.
     private func openClaudePlan(_ request: StartWorkRequest, folder: String) throws {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Baton/claude", isDirectory: true)
+        let dir = ClaudeSessions.root
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try ClaudeSessions.writeHooks()
         let key = request.issue.key
         let promptFile = dir.appendingPathComponent("\(key)-plan.md")
         try ClaudePlan.prompt(issue: request.issue, branch: request.branch, base: request.base)
             .write(to: promptFile, atomically: true, encoding: .utf8)
         let script = dir.appendingPathComponent("\(key).command")
-        try ClaudePlan.script(folder: folder, branch: request.branch, promptFile: promptFile.path, name: "\(key) plan")
+        try ClaudePlan.script(folder: folder, branch: request.branch, promptFile: promptFile.path, name: "\(key) plan", key: key,
+                              statusRoot: ClaudeSessions.statusRoot.path, settingsFile: ClaudeSessions.hooksFile.path)
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
@@ -528,10 +531,11 @@ final class BatonModel {
     func closePanel() {
         startDraft = nil
         standupDraft = nil
+        finishDraft = nil
         ai?.closePanels()
     }
 
-    private func copy(_ string: String) {
+    func copy(_ string: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(string, forType: .string)
     }
@@ -661,6 +665,9 @@ final class BatonModel {
             markSlackHandled: { self.markSlackHandled($0) },
             finish: { self.finish($0) },
             openTask: openTask)
+        actions.prepareFinish = { self.prepareFinish($0) }
+        actions.confirmFinish = { self.confirmFinish($0) }
+        actions.openTerminal = { ClaudeSessions.shared.openTerminal() }
         ai?.wire(&actions)
         return actions
     }

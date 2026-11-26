@@ -66,7 +66,13 @@ final class IntroWindowController {
             window.animator().setFrame(end, display: true)
             window.animator().alphaValue = 0
         }, completionHandler: {
-            MainActor.assumeIsolated { window.orderOut(nil) }
+            MainActor.assumeIsolated {
+                window.orderOut(nil)
+                // First run: the intro hands off to the setup checklist (until it's been finished once).
+                if mode == .full, !Pref.bool(Pref.setupDone, default: false) {
+                    SetupChecklistController.shared.show()
+                }
+            }
         })
     }
 

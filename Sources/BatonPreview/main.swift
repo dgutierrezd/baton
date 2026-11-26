@@ -47,6 +47,27 @@ let scenarios: [Scenario] = [
         return s
     }()),
     Scenario(name: "slack-only", state: loaded(SampleData.slackOnly)),
+    Scenario(name: "claude-status", state: {
+        var s = loaded(SampleData.medium)
+        let keys = SampleData.medium.later.compactMap(\.issue?.key)
+        if keys.count > 2 {
+            s.claude[keys[0]] = ClaudeSessionStatus(key: keys[0], phase: .planReady, since: now)
+            s.claude[keys[1]] = ClaudeSessionStatus(key: keys[1], phase: .working, since: now)
+            s.claude[keys[2]] = ClaudeSessionStatus(key: keys[2], phase: .finished, since: now)
+        }
+        return s
+    }(), screen: roomy),
+    Scenario(name: "finish-sheet", state: {
+        var s = loaded(SampleData.medium)
+        let issue = SampleData.medium.later.compactMap(\.issue).first!
+        let commits = ["feat: move invoice generation to a queue", "test: cover the worker retries"]
+        s.finish = FinishDraft(issue: issue, repo: "acme/web", branch: "sam/acme-297-invoice-job", base: "main", commits: commits,
+                               unpushed: 1, title: FinishPR.title(for: issue),
+                               body: FinishPR.body(issue: issue, commits: commits,
+                                                   plan: "## Context\nInvoices are generated in the request, which times out for big accounts. Move generation to a background job."),
+                               loading: false)
+        return s
+    }(), screen: roomy),
     Scenario(name: "start-sheet", state: {
         var s = loaded(SampleData.medium)
         s.startWork = SampleData.startDraft
@@ -218,6 +239,10 @@ MainActor.assumeIsolated {
     }
     if args.count > 2, args[2] == "intro" {
         renderIntroPreviews()
+        exit(0)
+    }
+    if args.count > 2, args[2] == "setup" {
+        renderSetupPreviews()
         exit(0)
     }
     if args.count > 2, args[2] == "clipboard" {

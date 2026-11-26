@@ -236,6 +236,140 @@ struct StandupPanel: View {
     }
 }
 
+/// "Finish QL-2049": push the branch, open the PR (title and description written for you, editable), and move
+/// the ticket to In Review. With a PR already open, it only moves the ticket. Nothing happens until you confirm.
+struct FinishPanel: View {
+    let draft: FinishDraft
+    let actions: PlanActions
+    @State private var title: String
+    @State private var bodyText: String
+    @State private var draftPR = false
+    @State private var move: Bool
+    @Environment(\.planViewStaticList) private var staticList
+
+    init(draft: FinishDraft, actions: PlanActions) {
+        self.draft = draft
+        self.actions = actions
+        _title = State(initialValue: draft.title)
+        _bodyText = State(initialValue: draft.body)
+        _move = State(initialValue: draft.offerMove)
+    }
+
+    private var push: Bool { (draft.unpushed ?? 0) > 0 }
+    private var canConfirm: Bool {
+        if draft.existingPR != nil { return move }
+        return draft.canCreatePR && !title.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PanelTitle(symbol: "arrow.triangle.pull", tint: .primary, title: "Finish \(draft.issue.key)", subtitle: draft.issue.summary)
+
+            if draft.loading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking at your branch…").foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 80)
+            } else if let pr = draft.existingPR {
+                Label {
+                    Text("\(Text(pr.shortName).fontWeight(.semibold)) is already open: \(pr.title)")
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "arrow.triangle.pull").foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+            } else if let error = draft.error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.batonDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            } else {
+                branchSummary
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Title").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    if staticList {
+                        Text(title).padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.batonHairline))
+                    } else {
+                        TextField("Pull request title", text: $title).textFieldStyle(.roundedBorder)
+                    }
+                    Text("Description").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
+                    Group {
+                        if staticList {
+                            Text(bodyText).font(.callout.monospaced()).frame(maxWidth: .infinity, alignment: .topLeading).padding(8)
+                        } else {
+                            TextEditor(text: $bodyText)
+                                .font(.callout.monospaced())
+                                .scrollContentBackground(.hidden)
+                                .padding(4)
+                                .frame(height: 170)
+                                .accessibilityLabel("Pull request description")
+                        }
+                    }
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.batonWell))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.batonHairline))
+                }
+                Toggle("Open as a draft", isOn: $draftPR).toggleStyle(.checkbox)
+            }
+
+            if !draft.loading, draft.offerMove {
+                Toggle("Move \(draft.issue.key) to In Review", isOn: $move).toggleStyle(.checkbox)
+            }
+
+            HStack {
+                Button("Cancel", action: actions.closePanel)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(confirmTitle) {
+                    actions.confirmFinish(FinishRequest(
+                        issue: draft.issue, repo: draft.repo,
+                        branch: draft.existingPR == nil ? draft.branch : nil, base: draft.base,
+                        title: title.trimmingCharacters(in: .whitespacesAndNewlines), body: bodyText,
+                        draft: draftPR, push: push, moveToReview: draft.offerMove && move))
+                }
+                .buttonStyle(PillButtonStyle(prominent: true, large: true))
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canConfirm)
+            }
+        }
+        .buttonStyle(PillButtonStyle(large: true))
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var confirmTitle: String {
+        if draft.existingPR != nil { return "Move to In Review" }
+        return push ? "Push & open PR" : "Open PR"
+    }
+
+    @ViewBuilder private var branchSummary: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let branch = draft.branch, let base = draft.base {
+                Text("\(Text(branch).font(.callout.monospaced()))\(Text(verbatim: "  →  \(base)").foregroundStyle(.secondary))")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(commitLine).font(.caption).foregroundStyle(.secondary)
+            }
+            if draft.uncommittedChanges {
+                Label("You have uncommitted changes on this branch. They won't be in the PR until you commit them.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Color.batonDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var commitLine: String {
+        let n = draft.commits.count
+        var line = n == 0 ? "No commits yet: commit your work first." : "\(n) commit\(n == 1 ? "" : "s")"
+        if let unpushed = draft.unpushed, unpushed > 0 { line += " · \(unpushed) not pushed yet (Baton pushes them)" }
+        return line
+    }
+}
+
 struct PanelTitle: View {
     let symbol: String
     let tint: Color

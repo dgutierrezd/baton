@@ -150,7 +150,15 @@ struct PlanRow: View {
         }
     }
 
+    /// The Claude Code session Start opened for this row's ticket, when there is one.
+    private var claudeStatus: ClaudeSessionStatus? {
+        (item.issue?.key ?? item.taskKey).flatMap { state.claude[$0] }
+    }
+
     @ViewBuilder private var linkActions: some View {
+        if let claude = claudeStatus, claude.phase != .ended {
+            RowIconButton(symbol: "terminal", label: "Open Terminal (Claude: \(claude.label))") { actions.openTerminal() }
+        }
         if let issue = item.issue, item.canStart(in: state.plan), !item.startIsPrimary(in: state.plan) {
             RowIconButton(symbol: "arrow.triangle.branch", label: "Start a branch for \(issue.key)…") { actions.prepareStart(issue) }
         }
@@ -235,6 +243,11 @@ struct PlanRow: View {
         let pr = item.pr
         let issue = item.issue
 
+        if let claude = claudeStatus {
+            parts.append(Text("\(Image(systemName: claude.needsAttention ? "exclamationmark.bubble.fill" : "sparkle")) \(claude.label)")
+                .fontWeight(.semibold)
+                .foregroundStyle(claude.needsAttention ? Color.batonAccent : Color.secondary))
+        }
         switch item.kind {
         case .merge:
             parts.append(Text("Ready to merge").fontWeight(.semibold).foregroundStyle(Color.batonPositive))
@@ -361,17 +374,10 @@ struct MoveMenu: View {
 struct FinishButton: View {
     let issue: JiraIssue
     let actions: PlanActions
-    @State private var confirming = false
 
     var body: some View {
-        Button("Finish") { confirming = true }
+        Button("Finish…") { actions.prepareFinish(issue) }
             .buttonStyle(PillButtonStyle())
-            .help("Move \(issue.key) to In Review")
-            .confirmationDialog("Move \(issue.key) to In Review?", isPresented: $confirming) {
-                Button("Move to In Review") { actions.finish(issue) }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(issue.summary)
-            }
+            .help("Open a PR for \(issue.key) and move it to In Review (you confirm first)")
     }
 }

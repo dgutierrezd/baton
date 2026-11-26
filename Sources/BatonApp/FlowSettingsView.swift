@@ -1,4 +1,5 @@
 import BatonCore
+import BatonUI
 import SwiftUI
 
 /// "Flow guard" in Settings. Every @AppStorage default is `FlowSettings.standard`, the same value
@@ -37,8 +38,7 @@ struct FlowSettingsSection: View {
                 if source == FlowMusicSource.radio.rawValue {
                     TextField("Stream URL", text: $radioURL, prompt: Text(FlowSettings.defaultRadioURL))
                     if !radioURL.isEmpty, FlowSettings.validRadioURL(radioURL) == nil {
-                        Text("Not an http(s) URL — the default station will play.")
-                            .font(.caption).foregroundStyle(.orange)
+                        ResultLine(ok: false, message: "Not an http(s) URL — the default station will play.")
                     }
                 }
                 LabeledContent("Volume") {
@@ -48,7 +48,7 @@ struct FlowSettingsSection: View {
             TextField("Shortcut when flow starts", text: $startShortcut, prompt: Text("e.g. Focus on"))
             TextField("Shortcut when flow ends", text: $endShortcut, prompt: Text("e.g. Focus off"))
             if let error = flow.shortcutError {
-                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout)
+                ResultLine(ok: false, message: error)
             }
             DisclosureGroup("How to make the Focus shortcuts", isExpanded: $showShortcutHelp) {
                 Text(Self.shortcutHelp).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -57,8 +57,6 @@ struct FlowSettingsSection: View {
             if let best = flow.bestHours {
                 LabeledContent("Your best focus hours", value: best)
             }
-        } header: {
-            Text("Flow guard")
         } footer: {
             Text("While you're in flow Baton holds its own notifications and shows ● and the time in the menu bar. Sessions are kept on this Mac only.")
                 .font(.caption).foregroundStyle(.secondary)

@@ -5,7 +5,7 @@ import SwiftUI
 /// one blue accent (selection and the primary action) and two restrained status colours. No gradients.
 extension Color {
     /// Light and dark variants that follow the window's appearance (popover, sheets, previews).
-    static func adaptive(light: UInt32, dark: UInt32) -> Color {
+    public static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
@@ -14,27 +14,31 @@ extension Color {
     }
 
     /// The one accent: the mark, keyboard selection, primary buttons.
-    static let batonAccent = adaptive(light: 0x3656E0, dark: 0x4A69F2)
+    public static let batonAccent = adaptive(light: 0x3656E0, dark: 0x4A69F2)
     /// Failing, blocked, overdue (≥ 4.5:1 on the popover in both appearances).
-    static let batonDanger = adaptive(light: 0xB83A34, dark: 0xEF6B63)
+    public static let batonDanger = adaptive(light: 0xB83A34, dark: 0xEF6B63)
     /// Ready to merge / approved: a muted green, not a neon one.
-    static let batonPositive = adaptive(light: 0x2C7A4B, dark: 0x5DBB82)
+    public static let batonPositive = adaptive(light: 0x2C7A4B, dark: 0x5DBB82)
     /// Quiet fills: wells behind icons, cards, hover.
-    static let batonWell = Color.primary.opacity(0.05)
-    static let batonHairline = Color.primary.opacity(0.09)
+    public static let batonWell = Color.primary.opacity(0.05)
+    public static let batonHairline = Color.primary.opacity(0.09)
 }
 
 /// Compact, flat buttons for rows and sheets. `prominent` is the accent-filled primary action.
 /// `large` is the sheets' footer size. `selected` is the chosen option in a row of chips (accent text on an accent
 /// wash); `suggested` gives a chip an accent outline.
-struct PillButtonStyle: ButtonStyle {
+public struct PillButtonStyle: ButtonStyle {
     var prominent = false
     var large = false
     var selected = false
     var suggested = false
     @Environment(\.isEnabled) private var enabled
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(prominent: Bool = false, large: Bool = false, selected: Bool = false, suggested: Bool = false) {
+        self.prominent = prominent; self.large = large; self.selected = selected; self.suggested = suggested
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         PillBody(configuration: configuration, prominent: prominent, large: large, selected: selected, suggested: suggested,
                  enabled: enabled)
     }
@@ -92,12 +96,16 @@ struct PillLabelStyle: LabelStyle {
 }
 
 /// A row's or a sheet's leading symbol in a quiet square well (as on the intro's feature list).
-struct SymbolWell: View {
+public struct SymbolWell: View {
     let symbol: String
     var size: CGFloat = 28
     var tint: Color = .primary
 
-    var body: some View {
+    public init(symbol: String, size: CGFloat = 28, tint: Color = .primary) {
+        self.symbol = symbol; self.size = size; self.tint = tint
+    }
+
+    public var body: some View {
         Image(systemName: symbol)
             .font(.system(size: size * 0.45, weight: .medium))
             .foregroundStyle(tint)

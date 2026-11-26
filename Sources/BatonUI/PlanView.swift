@@ -95,6 +95,9 @@ public struct PlanView: View {
         if let draft = state.startWork {
             StartWorkPanel(draft: draft, actions: actions)
                 .id(draft.issue.key)
+        } else if let draft = state.finish {
+            FinishPanel(draft: draft, actions: actions)
+                .id("finish:\(draft.issue.key):\(draft.loading)")
         } else if let draft = state.standup {
             StandupPanel(draft: draft, actions: actions, canPolish: state.ai.canPolish)
                 .id(draft.text == nil ? "loading" : "ready")
