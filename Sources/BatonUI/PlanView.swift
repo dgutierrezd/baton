@@ -22,6 +22,7 @@ public struct PlanView: View {
     @AppStorage("section.collapsed.move") private var moveCollapsed = false
     @AppStorage("section.collapsed.waiting") private var waitingCollapsed = false
     @AppStorage("section.collapsed.promises") private var promisesCollapsed = false
+    @AppStorage("section.collapsed.merge") private var mergeCollapsed = false
     /// Collapse state as toggled here, ahead of the stored value: an `@AppStorage` write reaches the view in a
     /// later update without the toggle's animation (the section snapped shut in one frame), `@State` keeps it.
     @State private var collapsedNow: [String: Bool] = [:]
@@ -86,7 +87,7 @@ public struct PlanView: View {
                 selection = PlanSelection.reconcile(selection, old: old, new: new)
             }
             .onAppear { focused = true }
-            .onChange(of: [nowCollapsed, laterCollapsed, moveCollapsed, waitingCollapsed, promisesCollapsed]) { collapsedNow = [:] }
+            .onChange(of: [nowCollapsed, laterCollapsed, moveCollapsed, waitingCollapsed, promisesCollapsed, mergeCollapsed]) { collapsedNow = [:] }
         }
         .mergeConfirmation($mergeCandidate, merge: actions.merge)
     }
@@ -167,11 +168,15 @@ public struct PlanView: View {
         let inFlight = tickets.filter { $0.issue?.category != .todo }
         let todo = tickets.filter { $0.issue?.category == .todo }
         let split = !inFlight.isEmpty && !todo.isEmpty
-        let work = state.plan.now.filter { $0.kind != .slack }
+        // Ready to merge gets its own section: quick wins, not people waiting on you.
+        let ready = state.plan.now.filter { $0.kind == .merge }
+        let work = state.plan.now.filter { $0.kind != .slack && $0.kind != .merge }
         let slack = state.plan.now.filter { $0.kind == .slack }
         let nowGroups: [SectionSpec.Group] = [.init(items: work), .init(title: "Unanswered in Slack", items: slack)]
         return [
-            SectionSpec(id: "now", title: "Ghosted", subtitle: "People waiting on you (reviews, broken PRs, unanswered messages), or it's ready to ship",
+            SectionSpec(id: "merge", title: "Ready to merge", subtitle: "Approved, every check passed, no conflicts: ship it",
+                        symbol: "checkmark.seal", tint: .primary, groups: [.init(items: ready)]),
+            SectionSpec(id: "now", title: "Ghosted", subtitle: "People waiting on you: reviews, broken PRs, unanswered messages",
                         symbol: "bolt", tint: .primary, groups: nowGroups.filter { !$0.items.isEmpty }),
             SectionSpec(id: "promises", title: "Action items", subtitle: "From your own Slack messages: what you said you'd do, by deadline",
                         symbol: "checklist", tint: .primary, groups: [.init(items: state.plan.promises)]),
@@ -189,6 +194,7 @@ public struct PlanView: View {
     private func storedCollapsed(_ id: String) -> Binding<Bool> {
         switch id {
         case "now": $nowCollapsed
+        case "merge": $mergeCollapsed
         case "later": $laterCollapsed
         case "promises": $promisesCollapsed
         case "move": $moveCollapsed
