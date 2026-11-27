@@ -168,16 +168,22 @@ public struct PlanView: View {
         let inFlight = tickets.filter { $0.issue?.category != .todo }
         let todo = tickets.filter { $0.issue?.category == .todo }
         let split = !inFlight.isEmpty && !todo.isEmpty
-        // Ready to merge gets its own section: quick wins, not people waiting on you.
-        let ready = state.plan.now.filter { $0.kind == .merge }
-        let work = state.plan.now.filter { $0.kind != .slack && $0.kind != .merge }
-        let slack = state.plan.now.filter { $0.kind == .slack }
-        let nowGroups: [SectionSpec.Group] = [.init(items: work), .init(title: "Unanswered in Slack", items: slack)]
+        // Every pull request in one place, by what it needs: ship it, fix it, review it, or wait.
+        let now = state.plan.now
+        let prGroups: [SectionSpec.Group] = [
+            .init(title: "Ready to merge", items: now.filter { $0.kind == .merge }),
+            .init(title: "Needs your fix", items: now.filter { if case .fix = $0.kind { true } else { false } }),
+            .init(title: "To review", items: now.filter { $0.kind == .review || $0.kind == .reReview }),
+            .init(title: "Waiting on reviewers", items: state.plan.waiting),
+        ].filter { !$0.items.isEmpty }
+        // Ghosted: people waiting on a reply from you in Slack.
+        let slack = now.filter { $0.kind == .slack }
         return [
-            SectionSpec(id: "merge", title: "Ready to merge", subtitle: "Approved, every check passed, no conflicts: ship it",
-                        symbol: "checkmark.seal", tint: .primary, groups: [.init(items: ready)]),
-            SectionSpec(id: "now", title: "Ghosted", subtitle: "People waiting on you: reviews, broken PRs, unanswered messages",
-                        symbol: "bolt", tint: .primary, groups: nowGroups.filter { !$0.items.isEmpty }),
+            SectionSpec(id: "prs", title: "Pull requests", subtitle: "Yours and the ones you review: ship, fix, review or wait",
+                        symbol: "arrow.triangle.pull", tint: .primary,
+                        groups: prGroups.count == 1 ? [.init(items: prGroups[0].items)] : prGroups),
+            SectionSpec(id: "now", title: "Ghosted", subtitle: "People waiting on a reply from you in Slack",
+                        symbol: "bubble.left", tint: .primary, groups: [.init(items: slack)]),
             SectionSpec(id: "promises", title: "Action items", subtitle: "From your own Slack messages: what you said you'd do, by deadline",
                         symbol: "checklist", tint: .primary, groups: [.init(items: state.plan.promises)]),
             SectionSpec(id: "later", title: "My tickets", subtitle: state.jiraStatusesSubtitle,
@@ -186,15 +192,13 @@ public struct PlanView: View {
                                       : [.init(items: inFlight + todo)]),
             SectionSpec(id: "move", title: "Done — move it", subtitle: "The code moved, the ticket didn't",
                         symbol: "arrow.right.circle", tint: .primary, groups: [.init(items: state.plan.move)]),
-            SectionSpec(id: "waiting", title: "Waiting on others", subtitle: "Your PRs pending review",
-                        symbol: "hourglass", tint: .secondary, groups: [.init(items: state.plan.waiting)]),
         ].filter { !$0.items.isEmpty }
     }
 
     private func storedCollapsed(_ id: String) -> Binding<Bool> {
         switch id {
         case "now": $nowCollapsed
-        case "merge": $mergeCollapsed
+        case "prs", "merge": $mergeCollapsed
         case "later": $laterCollapsed
         case "promises": $promisesCollapsed
         case "move": $moveCollapsed

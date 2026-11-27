@@ -65,6 +65,14 @@ struct GitHubParsingTests {
         #expect(throws: GitHubClient.Failure.graphQL("Bad credentials")) { try GitHubClient.parseSnapshot(data) }
     }
 
+    @Test func typoOrgsAreIgnored() {
+        #expect(GitHubClient.parseOrgs("quilthealth").valid == ["quilthealth"])
+        let mixed = GitHubClient.parseOrgs("Å, quilthealth , my org, acme-labs, -bad")
+        #expect(mixed.valid == ["quilthealth", "acme-labs"])
+        #expect(mixed.ignored == ["Å", "my org", "-bad"])
+        #expect(GitHubClient.parseOrgs("").valid.isEmpty)
+    }
+
     @Test func queryScopesToOrgs() {
         let q = GitHubClient.query(orgs: ["quilthealth"], mergedSince: Date(timeIntervalSince1970: 1_795_000_000))
         #expect(q.contains("review-requested:@me org:quilthealth"))

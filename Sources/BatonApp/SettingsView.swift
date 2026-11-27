@@ -89,6 +89,13 @@ struct SettingsView: View {
                         SecureField(hasGitHubToken ? "Token saved — paste to replace" : "ghp_… / github_pat_…", text: $githubToken)
                     }
                     TextField("Only these orgs", text: $orgs, prompt: Text("comma-separated, empty = all"))
+                    let ignored = GitHubClient.parseOrgs(orgs).ignored
+                    if !ignored.isEmpty {
+                        Label("Ignoring \(ignored.map { "“\($0)”" }.joined(separator: ", ")): not a GitHub organization name (letters, numbers and dashes only).",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(Color.batonDanger)
+                    }
                     ConnectGuide("How to connect GitHub", intro: Self.githubIntro,
                                  steps: githubSource == "token" ? Self.githubTokenSteps : Self.githubCLISteps)
                 }

@@ -55,6 +55,18 @@ public struct GitHubClient: Sendable {
 
     /// `org:` qualifiers limit every search (repeated qualifiers are OR-ed by GitHub). Empty = everywhere.
     /// `reviewedSince` adds the PRs you reviewed since then (for the standup).
+    /// "quilthealth" yes; "Å", "my org", "quilt/health" no. GitHub names are letters, digits and single dashes, up
+    /// to 39 characters; anything else would scope the search to an org that can't exist and hide every PR.
+    public static func isValidOrg(_ name: String) -> Bool {
+        name.range(of: #"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$"#, options: .regularExpression) != nil
+    }
+
+    /// The comma-separated "Only these orgs" setting → the valid names and the ones that were ignored.
+    public static func parseOrgs(_ text: String) -> (valid: [String], ignored: [String]) {
+        let names = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return (names.filter(isValidOrg), names.filter { !isValidOrg($0) })
+    }
+
     public static func query(orgs: [String], mergedSince: Date, reviewedSince: Date? = nil) -> String {
         let scope = orgs.map { "org:\($0)" }.joined(separator: " ")
         func day(_ date: Date) -> String { ISO8601DateFormatter.string(from: date, timeZone: .gmt, formatOptions: [.withFullDate]) }

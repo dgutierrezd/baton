@@ -121,10 +121,8 @@ enum Pref {
     static func setJiraStatuses(_ names: [String]?) {
         if let names { defaults.set(names, forKey: jiraStatuses) } else { defaults.removeObject(forKey: jiraStatuses) }
     }
-    static var orgList: [String] {
-        (defaults.string(forKey: orgs) ?? "quilthealth").split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-    }
+    /// Valid org names only: a typo like "Å" is ignored (and flagged in Settings) instead of hiding every PR.
+    static var orgList: [String] { GitHubClient.parseOrgs(defaults.string(forKey: orgs) ?? "quilthealth").valid }
 }
 
 @MainActor
