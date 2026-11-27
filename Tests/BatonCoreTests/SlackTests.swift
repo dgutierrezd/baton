@@ -108,6 +108,61 @@ struct SlackRadarDMTests {
         #expect(SlackRadar.unansweredDM(dm, history: [], me: me, teamId: team, now: now, rules: rules) == nil)
     }
 
+    @Test func repliesInsideThreadsAreTheRestOfTheConversation() throws {
+        // You wrote at the top level; Ana answered inside your message's thread, and you haven't replied: unanswered.
+        let mine = SlackMessage(ts: ts(hoursAgo: 10), user: me, text: "can you check the deploy?", threadTs: ts(hoursAgo: 10),
+                                replyUsers: ["UANA"], latestReply: ts(hoursAgo: 5))
+        let anaInThread = SlackMessage(ts: ts(hoursAgo: 5), user: "UANA", text: "deployed — which env did you mean?", threadTs: ts(hoursAgo: 10))
+        #expect(SlackRadar.threadsToRead([mine], now: now, rules: rules) == [mine.ts])
+        let item = try #require(SlackRadar.unansweredDM(dm, history: [mine], threads: [mine, anaInThread], me: me, teamId: team,
+                                                         now: now, rules: rules))
+        #expect(item.ts == anaInThread.ts && item.threadTs == mine.ts)
+
+        // You answered her in the thread: answered.
+        let meInThread = SlackMessage(ts: ts(hoursAgo: 4), user: me, text: "thanks", threadTs: ts(hoursAgo: 10))
+        #expect(SlackRadar.unansweredDM(dm, history: [mine], threads: [mine, anaInThread, meInThread], me: me, teamId: team,
+                                        now: now, rules: rules) == nil)
+        // ...or anywhere later in the conversation, e.g. at the top level.
+        let meTop = SlackMessage(ts: ts(hoursAgo: 3), user: me, text: "replied above")
+        #expect(SlackRadar.unansweredDM(dm, history: [meTop, mine], threads: [mine, anaInThread], me: me, teamId: team,
+                                        now: now, rules: rules) == nil)
+    }
+
+    @Test func thanksAfterYourReplyClosesTheLoop() {
+        // They asked, you answered, they said thanks: nothing owed.
+        let ask = SlackMessage(ts: ts(hoursAgo: 30), user: "UANA", text: "Fijate por favor que los care centers se muestren")
+        let reply = SlackMessage(ts: ts(hoursAgo: 29.9), user: me, text: "sii, se estaban mostrando bien")
+        let ok = SlackMessage(ts: ts(hoursAgo: 29.8), user: "UANA", text: "Ahhh ok perfecto.")
+        let aside = SlackMessage(ts: ts(hoursAgo: 29.8 - 0.01), user: "UANA", text: "no dije nada")
+        let thanks = SlackMessage(ts: ts(hoursAgo: 29.7), user: "UANA", text: "Gracias!")
+        #expect(SlackRadar.unansweredDM(dm, history: [thanks, aside, ok, reply, ask], me: me, teamId: team, now: now, rules: rules) == nil)
+        let closed = SlackMessage(ts: ts(hoursAgo: 29.7), user: "UANA", text: "Got it - closed the ticket")
+        #expect(SlackRadar.unansweredDM(dm, history: [closed, reply, ask], me: me, teamId: team, now: now, rules: rules) == nil)
+
+        // A new question after your reply still needs you, thanks or not.
+        let followUp = SlackMessage(ts: ts(hoursAgo: 29.6), user: "UANA", text: "gracias! and can you also check staging?")
+        #expect(SlackRadar.unansweredDM(dm, history: [followUp, thanks, reply, ask], me: me, teamId: team, now: now, rules: rules) != nil)
+        // So does a short message with no thanks in it ("can you look now").
+        let nudge = SlackMessage(ts: ts(hoursAgo: 29.6), user: "UANA", text: "can you look now")
+        #expect(SlackRadar.unansweredDM(dm, history: [nudge, reply, ask], me: me, teamId: team, now: now, rules: rules) != nil)
+        // Thanks with no reply from you first isn't "closed" (they thanked someone else, or it's a new topic).
+        #expect(SlackRadar.unansweredDM(dm, history: [thanks], me: me, teamId: team, now: now, rules: rules) != nil)
+    }
+
+    @Test func acknowledgmentsAreWholeWords() {
+        #expect(SlackRadar.isAcknowledgment("ok perfecto 👍"))
+        #expect(SlackRadar.isAcknowledgment("Thanks!"))
+        #expect(!SlackRadar.isAcknowledgment("look at the token"))      // "ok" inside "token"
+        #expect(!SlackRadar.isAcknowledgment("ok, but why?"))
+    }
+
+    @Test func onlyThreadsThatCouldBeTheLastWordAreRead() {
+        // A thread whose last reply is older than the newest top-level message can't change the answer.
+        let old = SlackMessage(ts: ts(hoursAgo: 20), user: "UANA", threadTs: ts(hoursAgo: 20), latestReply: ts(hoursAgo: 15))
+        let newer = SlackMessage(ts: ts(hoursAgo: 6), user: "UANA")
+        #expect(SlackRadar.threadsToRead([newer, old], now: now, rules: rules).isEmpty)
+    }
+
     @Test func groupDMsAreLabelled() throws {
         let group = SlackConversation(id: "G0000GRP", isGroup: true, user: nil)
         let item = try #require(SlackRadar.unansweredDM(group, history: [SlackMessage(ts: ts(hoursAgo: 3), user: "ULEE")],

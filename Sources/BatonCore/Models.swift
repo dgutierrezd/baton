@@ -81,6 +81,17 @@ public struct JiraIssue: Identifiable, Sendable, Equatable, Codable {
         default: 4
         }
     }
+
+    /// Past its due day (due today isn't overdue yet).
+    public func isOverdue(now: Date, calendar: Calendar = .current) -> Bool {
+        due.map { $0 < calendar.startOfDay(for: now) } ?? false
+    }
+
+    /// "2d overdue", or nil when it isn't.
+    public func overdueBadge(now: Date, calendar: Calendar = .current) -> DueBadge? {
+        guard let due, isOverdue(now: now, calendar: calendar) else { return nil }
+        return .overdue(due: due, now: now, calendar: calendar)
+    }
 }
 
 public struct JiraTransition: Identifiable, Sendable, Equatable {

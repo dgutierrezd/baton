@@ -1,5 +1,6 @@
 import BatonCore
 import BatonUI
+import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
@@ -15,6 +16,8 @@ struct SettingsView: View {
     @AppStorage(Pref.claudePlanOnStart) private var claudePlanOnStart = true
     @AppStorage(Pref.launchSplash) private var launchSplash = true
     @AppStorage(Pref.newsPopups) private var newsPopups = true
+    @AppStorage(Pref.promises) private var trackPromises = true
+    @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @AppStorage(Pref.localRepoPath) private var localRepoPath = ""
     @AppStorage(Pref.slackThresholdHours) private var slackHours = Pref.defaultSlackThresholdHours
     @AppStorage(Pref.slackLookbackDays) private var slackDays = Pref.defaultSlackLookbackDays
@@ -264,8 +267,33 @@ struct SettingsView: View {
                 } header: {
                     Text("What's new")
                 }
-                Section("Morning brief") {
-                    Stepper("Notify me after \(morningHour):00", value: $morningHour, in: 5...12)
+                Section {
+                    Toggle(isOn: $trackPromises) {
+                        Text("Action items from my Slack messages")
+                        Text("“I'll check after lunch”, “tengo que subir el fix”, “sure, I'll take it”: anything in a message you send that leaves you something to do is listed under Action items with its deadline, and you get a reminder about an hour before. A later “done” or “listo” in the same conversation checks it off.")
+                    }
+                    .onChange(of: trackPromises) { model.replan() }
+                } header: {
+                    Text("Action items")
+                } footer: {
+                    Text("Read-only. Only your own sent messages are read; Baton keeps just the sentence, who it's for and the deadline, on this Mac, for 14 days. With Apple Intelligence on, each new one is double-checked and titled on your Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    Stepper("Show it after \(morningHour):00", value: $morningHour, in: 5...12)
+                    LabeledContent("Today's brief") {
+                        Button("Show now") { MorningBriefController.shared.show() }
+                            .buttonStyle(PillButtonStyle())
+                    }
+                    Toggle(isOn: Binding(get: { openAtLogin }, set: setOpenAtLogin)) {
+                        Text("Open Baton at login")
+                        Text("So the brief is waiting when you start your day.")
+                    }
+                } header: {
+                    Text("Morning brief")
+                } footer: {
+                    Text("Once a day after \(morningHour):00, the first time you're at your Mac (unlocked and in use), the brief opens in the middle of the screen with what needs you and where to start, even if you're mid-task. It stays until you close it (Esc).")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
@@ -374,6 +402,16 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
+    /// Adds or removes Baton from System Settings → General → Login Items.
+    private func setOpenAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            result = (false, "Couldn't change Open at login: \(error.localizedDescription)")
+        }
+        openAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
     // MARK: Connection guides
 
     static let githubIntro = """

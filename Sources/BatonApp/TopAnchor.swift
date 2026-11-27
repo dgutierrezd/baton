@@ -8,6 +8,10 @@ import SwiftUI
 /// bar. This view lives in the content's `.background`, so its bounds always equal the content's
 /// size; whenever that size changes (or the popover opens) it resizes the window to match and
 /// moves it so the top edge stays where the system first placed it under the status item.
+///
+/// The resize happens in the same layout pass as the content's (not on the next run-loop turn): a window one
+/// frame behind its content shows the content centred in the old size, so every change, and every frame of an
+/// animated one, jumped by half the difference.
 struct TopAnchor: NSViewRepresentable {
     func makeNSView(context: Context) -> AnchorView { AnchorView() }
     func updateNSView(_ nsView: AnchorView, context: Context) { nsView.scheduleFit() }
@@ -35,10 +39,10 @@ struct TopAnchor: NSViewRepresentable {
 
         override func setFrameSize(_ newSize: NSSize) {
             super.setFrameSize(newSize)
-            scheduleFit()
+            fit()   // same pass: the window never shows a frame at the old size
         }
 
-        /// Coalesces bursts of size changes into one window update after SwiftUI's layout pass.
+        /// For changes that don't resize this view (opening, becoming key): fit once after SwiftUI's layout pass.
         func scheduleFit() {
             guard !fitScheduled else { return }
             fitScheduled = true

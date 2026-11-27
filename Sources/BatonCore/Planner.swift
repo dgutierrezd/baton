@@ -45,6 +45,7 @@ public struct PlanItem: Identifiable, Sendable, Equatable {
         case move(to: JiraIssue.Category)  // ticket status is behind the code
         case waiting                    // your PR is waiting on reviewers
         case slack                      // a Slack message that looks unanswered
+        case promise                    // something you told someone you'd do (Promises.swift)
     }
 
     public let kind: Kind
@@ -53,18 +54,21 @@ public struct PlanItem: Identifiable, Sendable, Equatable {
     /// When the clock started (for "waiting 2d").
     public let since: Date
     public var slack: SlackItem? = nil
+    public var promise: Promise? = nil
 
     public var id: String {
         switch kind {
         case .move: "move:\(issue?.key ?? "")"
         case .work: "work:\(issue?.key ?? "")"
         case .slack: "slack:\(slack?.id ?? "")"
+        case .promise: "promise:\(promise?.id ?? "")"
         default: "\(kind):\(pr?.id ?? issue?.key ?? "")"
         }
     }
 
     public var title: String {
         if let slack { return "\(slack.fromName) · \(slack.placeLabel)" }
+        if let promise { return promise.title }
         if let pr, !isIssueFirst { return pr.title }
         return issue.map { "\($0.key) \($0.summary)" } ?? pr?.title ?? ""
     }
@@ -84,6 +88,8 @@ public struct Plan: Sendable, Equatable {
     public var move: [PlanItem] = []
     /// Your PRs waiting on other people.
     public var waiting: [PlanItem] = []
+    /// Promises you made in Slack that are still open: overdue first, then by deadline.
+    public var promises: [PlanItem] = []
     /// Keys of tickets in "My tickets" you can start a branch for: To Do, or In Progress with no open PR.
     public var startable: Set<String> = []
 
@@ -98,6 +104,7 @@ public struct Plan: Sendable, Equatable {
         if !later.isEmpty { parts.append("\(later.count) of your tickets") }
         if !move.isEmpty { parts.append("\(move.count) ticket\(move.count == 1 ? "" : "s") to move") }
         if !waiting.isEmpty { parts.append("\(waiting.count) waiting on others") }
+        if !promises.isEmpty { parts.append("\(promises.count) action item\(promises.count == 1 ? "" : "s")") }
         return parts.isEmpty ? "Nothing needs you right now." : parts.joined(separator: " · ")
     }
 
@@ -130,11 +137,11 @@ public struct Plan: Sendable, Equatable {
         }
         let pastDue = later.filter { ($0.issue?.due).map { $0 < startOfToday } ?? false }
         let tone: Attention.Tone = staleReview || !pastDue.isEmpty ? .overdue : self.now.contains { $0.kind == .merge } ? .ready : .calm
-        let groups = alertGroups(claude: claude, pastDue: pastDue)
+        let groups = alertGroups(claude: claude, pastDue: pastDue, now: date)
         return Attention(count: groups.reduce(0) { $0 + $1.count }, tone: tone, groups: groups)
     }
 
-    private func alertGroups(claude: [ClaudeSessionStatus], pastDue: [PlanItem]) -> [AlertGroup] {
+    private func alertGroups(claude: [ClaudeSessionStatus], pastDue: [PlanItem], now date: Date) -> [AlertGroup] {
         func phrase(_ n: Int, _ one: String, _ many: String) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? one : many)" }
         func line(_ parts: [String?]) -> String { parts.compactMap { $0 }.joined(separator: " · ") }
         var groups: [AlertGroup] = []
@@ -172,6 +179,15 @@ public struct Plan: Sendable, Equatable {
                                      howTo: "Reply… drafts an answer; or mark it handled if you already replied elsewhere, or snooze it 2 hours."))
         }
 
+        let due = promises.compactMap(\.promise).filter { $0.isDueToday(now: date) }
+        if !due.isEmpty {
+            let overdue = due.filter { $0.isOverdue(now: date) }.count
+            groups.append(AlertGroup(kind: .promises, count: due.count,
+                                     detail: line([phrase(overdue, "overdue", "overdue"),
+                                                   phrase(due.count - overdue, "due today", "due today")]),
+                                     howTo: "From your own Slack messages: things you said you'd do. Done it? Click Done. Need more time? Push it to tomorrow (and tell them). Not an action item? Remove it."))
+        }
+
         if !move.isEmpty || !pastDue.isEmpty {
             groups.append(AlertGroup(kind: .jira, count: move.count + pastDue.count,
                                      detail: line([phrase(move.count, "ticket behind its code", "tickets behind their code"),
@@ -185,7 +201,7 @@ public struct Plan: Sendable, Equatable {
 /// One kind of thing that needs you, so a count says what it's made of and what to do about it.
 public struct AlertGroup: Sendable, Equatable, Identifiable {
     public enum Kind: String, Sendable, CaseIterable {
-        case claude, pullRequests, reviews, slack, jira
+        case claude, pullRequests, reviews, slack, promises, jira
     }
     public let kind: Kind
     public let count: Int
@@ -205,6 +221,7 @@ public struct AlertGroup: Sendable, Equatable, Identifiable {
         case .pullRequests: "Your pull requests"
         case .reviews: "Reviews"
         case .slack: "Slack"
+        case .promises: "Action items"
         case .jira: "Jira"
         }
     }
@@ -215,6 +232,7 @@ public struct AlertGroup: Sendable, Equatable, Identifiable {
         case .pullRequests: "arrow.triangle.pull"
         case .reviews: "eye"
         case .slack: "number"
+        case .promises: "checklist"
         case .jira: "ticket"
         }
     }
@@ -226,6 +244,7 @@ public struct AlertGroup: Sendable, Equatable, Identifiable {
         case .pullRequests: ("PR", "PRs")
         case .reviews: ("review", "reviews")
         case .slack: ("Slack message", "Slack messages")
+        case .promises: ("action item due", "action items due")
         case .jira: ("Jira ticket", "Jira tickets")
         }
         return "\(count) \(count == 1 ? noun.0 : noun.1)"
@@ -238,8 +257,13 @@ public enum Planner {
 
     public static func build(github: GitHubSnapshot, myIssues: [JiraIssue], linkedIssues: [String: JiraIssue],
                              projects: Set<String> = [], jiraStatuses: JiraStatusFilter = .default,
-                             slack: [SlackItem] = [], now: Date = Date()) -> Plan {
+                             slack: [SlackItem] = [], promises: [Promise] = [], now: Date = Date()) -> Plan {
         var plan = Plan()
+        // Open promises due in the next three days (or already overdue), soonest first.
+        plan.promises = promises
+            .filter { $0.status == .open && $0.due.timeIntervalSince(now) < 3 * 86_400 }
+            .sorted { $0.due < $1.due }
+            .map { PlanItem(kind: .promise, pr: nil, issue: nil, since: $0.made, promise: $0) }
         func issue(for pr: PullRequest) -> JiraIssue? {
             JiraKeys.find(in: pr, projects: projects).lazy.compactMap { key in
                 linkedIssues[key] ?? myIssues.first { $0.key == key }

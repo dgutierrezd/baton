@@ -4,7 +4,7 @@ import Foundation
 /// assigned, a Slack message is waiting. Shown briefly under the menu-bar icon.
 public struct PlanNews: Identifiable, Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
-        case readyToMerge, needsFix, review, reReview, assigned, slack
+        case readyToMerge, needsFix, review, reReview, assigned, slack, promiseDue
     }
     public let kind: Kind
     /// The plan item's id, so the same thing is announced once.
@@ -26,6 +26,7 @@ public struct PlanNews: Identifiable, Sendable, Equatable {
         case .reReview: "arrow.triangle.2.circlepath"
         case .assigned: "ticket"
         case .slack: "bubble.left"
+        case .promiseDue: "checklist.unchecked"
         }
     }
 }
@@ -70,14 +71,25 @@ public enum PlanNewsDetector {
             guard let slack = item.slack else { return nil }
             return PlanNews(kind: .slack, id: item.id, headline: "\(slack.fromName) · \(slack.placeLabel)",
                             detail: slack.text.replacingOccurrences(of: "\n", with: " "))
-        case .move, .waiting:
+        case .move, .waiting, .promise:   // promises remind by deadline instead (`promiseReminders`)
             return nil
         }
     }
 
+    /// Open promises due within `ahead` (or overdue) that haven't been reminded yet: "Due in 45 min · to Harold".
+    public static func promiseReminders(_ promises: [Promise], now: Date, ahead: TimeInterval = 3_600) -> [PlanNews] {
+        promises.filter { $0.status == .open && !$0.nudged && $0.due.timeIntervalSince(now) <= ahead }
+            .sorted { $0.due < $1.due }
+            .map { p in
+                let minutes = Int((p.due.timeIntervalSince(now) / 60).rounded())
+                let when = minutes <= 0 ? "Overdue" : minutes < 60 ? "Due in \(minutes) min" : "Due in 1 hour"
+                return PlanNews(kind: .promiseDue, id: "promise:\(p.id)", headline: "\(when) · " + (p.askedBy.map { "\($0) asked" } ?? "you told \(p.to)"), detail: p.title)
+            }
+    }
+
     private static func rank(_ kind: PlanNews.Kind) -> Int {
         switch kind {
-        case .needsFix: 0
+        case .needsFix, .promiseDue: 0
         case .readyToMerge: 1
         case .review, .reReview: 2
         case .slack: 3

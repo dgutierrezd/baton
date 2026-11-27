@@ -1,6 +1,7 @@
 import AppKit
 import BatonCore
 import BatonUI
+import ServiceManagement
 import SwiftUI
 
 @main
@@ -67,6 +68,8 @@ private struct BatonMenuBarLabel: View {
                 }
                 IntroWindowController.shared.showOnLaunch()
                 FlowController.shared.start()
+                MorningBriefController.shared.model = model
+                MorningBriefController.shared.start()
                 ClaudeSessions.shared.start()
                 task.showWindow = {
                     openWindow(id: TaskWindowScene.id)
@@ -131,13 +134,16 @@ private struct WindowFrameAutosave: NSViewRepresentable {
     }
 }
 
-/// `baton://` links (Info.plist CFBundleURLTypes). `open baton://demo/news` shows a sample "something new" card.
+/// `baton://` links (Info.plist CFBundleURLTypes): `baton://demo` shows a sample "something new" card,
+/// `baton://brief` today's morning brief, `baton://open` the popover.
 final class BatonAppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
             for url in urls where url.scheme == "baton" {
                 switch url.host() {
                 case "demo": NewsPopup.shared.showDemo()
+                case "brief": MorningBriefController.shared.show()
+                case "login": try? SMAppService.mainApp.register()   // Open at login (Settings → General)
                 case "open": StatusItem.click()
                 default: break
                 }

@@ -298,6 +298,7 @@ public enum AskTools {
             let who = item.pr?.requestedReviewers.isEmpty == false ? " on \(item.pr!.requestedReviewers.joined(separator: ", "))" : ""
             return "\(pr) waiting\(who) for \(age)"
         case .slack: return item.slack.map { "reply to \($0.fromName) (\($0.placeLabel), \(age)): “\(Standup.clip($0.text))”" } ?? ""
+        case .promise: return item.promise.map { "action item \($0.party): “\(Standup.clip($0.title))” (\($0.dueLabel(now: Date())))" } ?? ""
         }
     }
 

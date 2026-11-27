@@ -46,7 +46,7 @@ public struct NewsPopupView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.headline)
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(item.kind == .needsFix || item.kind == .readyToMerge ? tint(item.kind) : .primary)
+                            .foregroundStyle(item.kind == .needsFix || item.kind == .readyToMerge || item.kind == .promiseDue ? tint(item.kind) : .primary)
                             .lineLimit(1)
                         Text(item.detail)
                             .font(.system(size: 12))
@@ -84,6 +84,7 @@ public struct NewsPopupView: View {
         switch kind {
         case .readyToMerge: .batonPositive
         case .needsFix: .batonDanger
+        case .promiseDue: .batonAccent
         case .review, .reReview, .assigned, .slack: .secondary
         }
     }

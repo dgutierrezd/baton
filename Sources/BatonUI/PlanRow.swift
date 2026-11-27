@@ -35,11 +35,16 @@ struct PlanRow: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint("Opens \(item.clickTargetName(actions))")
                     .accessibilityAction { item.click(with: actions) }
-                metadata
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    // Leading, so a long name never truncates it away.
+                    if exit == nil, let badge { DueBadgeView(badge: badge) }
+                    metadata
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .accessibilityElement(children: .combine)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -144,6 +149,12 @@ struct PlanRow: View {
                     .buttonStyle(PillButtonStyle())
                     .help("Read the failed run's log on your Mac and explain it (read-only)")
             }
+        case .promise:
+            if let promise = item.promise {
+                Button("Done") { actions.keepPromise(promise) }
+                    .buttonStyle(PillButtonStyle())
+                    .help("You did it: take it off the list")
+            }
         case .waiting:
             if state.ai.canNudge, Nudge.isEligible(item, now: state.now), let pr = item.pr {
                 Button { actions.openNudge(pr) } label: { SparkleLabel(title: "Nudge…") }
@@ -154,7 +165,11 @@ struct PlanRow: View {
     }
 
     @ViewBuilder private var secondaryActions: some View {
-        if let slack = item.slack {
+        if let promise = item.promise {
+            RowIconButton(symbol: "arrow.up.right.square", label: "Open the message in Slack") { item.open(with: actions) }
+            RowIconButton(symbol: "arrow.uturn.forward", label: "Push to tomorrow") { actions.postponePromise(promise) }
+            RowIconButton(symbol: "xmark", label: "Remove (not an action item, or no longer needed)") { actions.dropPromise(promise) }
+        } else if let slack = item.slack {
             if state.ai.canReply {
                 RowIconButton(symbol: "arrow.up.right.square", label: "Open in Slack") { actions.openSlack(slack) }
             }
@@ -188,7 +203,13 @@ struct PlanRow: View {
     }
 
     @ViewBuilder private var contextMenu: some View {
-        if let slack = item.slack {
+        if let promise = item.promise {
+            Button("Done") { actions.keepPromise(promise) }
+            Button("Push to Tomorrow") { actions.postponePromise(promise) }
+            Button("Open in Slack") { item.open(with: actions) }
+            Divider()
+            Button("Remove") { actions.dropPromise(promise) }
+        } else if let slack = item.slack {
             if state.ai.canReply {
                 Button("Reply…") { actions.openReply(slack) }
             }
@@ -250,10 +271,23 @@ struct PlanRow: View {
     private var primaryURL: URL { item.primaryURL }
     private var openTargetName: String { item.openTargetName }
 
+    /// Overdue action items and tickets, and action items due today.
+    private var badge: DueBadge? {
+        if let promise = item.promise { return promise.dueBadge(now: state.now) }
+        if isIssueFirst, let issue = item.issue { return issue.overdueBadge(now: state.now) }
+        return nil
+    }
+
     /// "Checks failing · app#702 · QL-3002 In Review · 3d"
     private var metadata: Text {
         if let exit { return Text(exit.label).fontWeight(.medium).foregroundStyle(exitTint(exit)) }
         if let slack = item.slack { return Text(slack.text) }
+        if let promise = item.promise {
+            // Overdue and due today show as the badge; only later deadlines stay in the text.
+            return promise.dueBadge(now: state.now) == nil
+                ? Text("\(promise.party)\(Text(verbatim: " · ").foregroundStyle(.tertiary))\(promise.dueLabel(now: state.now))")
+                : Text(promise.party)
+        }
         var parts: [Text] = []
         let age = RelativeAge.compact(from: item.since, to: state.now)
         let pr = item.pr
@@ -287,10 +321,8 @@ struct PlanRow: View {
             } else {
                 parts.append(Text(issue.status))
                 if let p = issue.priority, issue.priorityRank < 2 { parts.append(Text(p)) }
-                if let due = issue.due {
-                    let label = Text("due \(due.formatted(.dateTime.month(.abbreviated).day()))")
-                    parts.append(due < Calendar.current.startOfDay(for: state.now)
-                                 ? Text("Overdue · \(label)").fontWeight(.semibold).foregroundStyle(Color.batonDanger) : label)
+                if let due = issue.due, !issue.isOverdue(now: state.now) {
+                    parts.append(Text("due \(due.formatted(.dateTime.month(.abbreviated).day()))"))
                 }
             }
         } else if let pr {
@@ -303,7 +335,7 @@ struct PlanRow: View {
         }
 
         switch item.kind {
-        case .work, .slack: break
+        case .work, .slack, .promise: break
         case .waiting: parts.append(Text("waiting \(age)"))
         default: parts.append(Text(age))
         }
@@ -328,6 +360,25 @@ struct StatusChip: View {
             .overlay(Capsule().strokeBorder(Color.batonHairline, lineWidth: 1))
             .help("Status in Jira: \(issue.status)")
             .accessibilityLabel("Status \(issue.status)")
+    }
+}
+
+/// "3d overdue" on a soft red wash, or "Today 5:00 PM" on a neutral one. Never truncates: the text beside it gives way.
+struct DueBadgeView: View {
+    let badge: DueBadge
+    var size: CGFloat = 10.5
+
+    var body: some View {
+        let overdue = badge.level == .overdue
+        Text(badge.text)
+            .font(.system(size: size, weight: overdue ? .semibold : .medium).monospacedDigit())
+            .foregroundStyle(overdue ? Color.batonDangerOnWash : Color.primary.opacity(0.8))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(overdue ? Color.batonDanger.opacity(0.13) : Color.primary.opacity(0.07)))
+            .accessibilityLabel(badge.spoken)
     }
 }
 

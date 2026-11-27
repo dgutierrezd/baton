@@ -20,6 +20,7 @@ struct PlanPopover: View {
         )
         .environment(\.flowRow, FlowController.shared.row)
         .background(TopAnchor())
+        .animatesPlanChanges(state)
     }
 
     private var state: PlanState {

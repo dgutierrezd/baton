@@ -40,10 +40,12 @@ public struct SlackMessage: Sendable, Equatable {
     public let replyUsers: [String]
     /// Everyone who reacted, any emoji.
     public let reactors: Set<String>
+    /// The newest reply in this message's thread (top-level messages with replies only).
+    public let latestReply: String?
     public init(ts: String, user: String?, botId: String? = nil, subtype: String? = nil, text: String = "",
-                threadTs: String? = nil, replyUsers: [String] = [], reactors: Set<String> = []) {
+                threadTs: String? = nil, replyUsers: [String] = [], reactors: Set<String> = [], latestReply: String? = nil) {
         self.ts = ts; self.user = user; self.botId = botId; self.subtype = subtype; self.text = text
-        self.threadTs = threadTs; self.replyUsers = replyUsers; self.reactors = reactors
+        self.threadTs = threadTs; self.replyUsers = replyUsers; self.reactors = reactors; self.latestReply = latestReply
     }
 
     /// Written by a person (not a bot, not a join/leave/system event).
@@ -157,17 +159,77 @@ public enum SlackRadar {
         }.prefix(limit))
     }
 
-    /// A DM is unanswered when its latest human message is from someone else, is old enough (but inside the
-    /// look-back), and you haven't reacted to it or replied in its thread.
-    public static func unansweredDM(_ conversation: SlackConversation, history: [SlackMessage], me: String, teamId: String,
-                                    now: Date, rules: Rules) -> SlackItem? {
-        guard let last = history.filter({ $0.isHuman && ($0.threadTs == nil || $0.threadTs == $0.ts || $0.subtype == "thread_broadcast") })
-            .max(by: { $0.date < $1.date }),
-              let from = last.user, from != me,
-              !last.reactors.contains(me), !last.replyUsers.contains(me),
-              rules.inWindow(last.date, now: now) else { return nil }
-        return SlackItem(channelId: conversation.id, ts: last.ts, teamId: teamId,
-                         place: conversation.isGroup ? .groupDM : .dm, from: from, text: last.text)
+    /// Threads in a DM or group DM whose replies could change the answer, newest first: replied to inside the
+    /// look-back and after the newest top-level message (older replies can't be the last word). Someone may
+    /// answer you inside a thread, or you them. At most `limit` per conversation, to stay inside Slack's rate limits.
+    public static func threadsToRead(_ history: [SlackMessage], now: Date, rules: Rules, limit: Int = 3) -> [String] {
+        let newestTopLevel = history.filter(\.isHuman).map(\.date).max() ?? .distantPast
+        return history.compactMap { m -> (ts: String, latest: Date)? in
+            guard let latest = m.latestReply, m.threadTs == m.ts || m.threadTs == nil,
+                  date(latest) > newestTopLevel, now.timeIntervalSince(date(latest)) <= rules.lookBack else { return nil }
+            return (m.ts, date(latest))
+        }
+        .sorted { $0.latest > $1.latest }
+        .prefix(limit)
+        .map(\.ts)
+    }
+
+    /// A private message (DM) or group DM is unanswered when the latest message someone else wrote, anywhere in
+    /// the conversation (top level or inside a thread), is old enough but inside the look-back, and since then you
+    /// haven't written anything in the conversation (top level, or in a thread), reacted to it, or replied in its thread.
+    /// `threads`: the replies of `threadsToRead` (conversations.replies), so answers inside threads count.
+    public static func unansweredDM(_ conversation: SlackConversation, history: [SlackMessage], threads: [SlackMessage] = [],
+                                    me: String, teamId: String, now: Date, rules: Rules) -> SlackItem? {
+        var seen = Set<String>()
+        let timeline = (history + threads).filter { $0.isHuman && seen.insert($0.ts).inserted }
+        guard let theirs = timeline.filter({ $0.user != me }).max(by: { $0.date < $1.date }), let from = theirs.user,
+              !timeline.contains(where: { $0.user == me && $0.date > theirs.date }),
+              !closedWithThanks(timeline, me: me),
+              !theirs.reactors.contains(me), !theirs.replyUsers.contains(me),
+              rules.inWindow(theirs.date, now: now) else { return nil }
+        let inThread = theirs.threadTs.flatMap { $0 == theirs.ts ? nil : $0 }
+        return SlackItem(channelId: conversation.id, ts: theirs.ts, threadTs: inThread, teamId: teamId,
+                         place: conversation.isGroup ? .groupDM : .dm, from: from, text: theirs.text)
+    }
+
+    /// "Gracias!", "Got it - closed the ticket", "ok perfecto 👍": a short message that closes a loop.
+    static let acknowledgments = ["thanks", "thank you", "thx", "ty", "got it", "ok", "okay", "cool", "great", "perfect",
+                                  "sounds good", "will do", "noted", "nice", "awesome", "makes sense", "all good", "done",
+                                  "gracias", "perfecto", "listo", "dale", "vale", "entendido", "genial", "de una", "buenísimo",
+                                  "bueno", "claro", "excelente", "súper", "super", "👍", "🙏", "🙌", "✅", ":+1:", ":pray:", ":raised_hands:"]
+
+    static func isAcknowledgment(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return !t.contains("?") && t.split(whereSeparator: \.isWhitespace).count <= 8
+            && acknowledgments.contains { ack in
+                t.range(of: ack.first!.isLetter ? #"(?<![\p{L}])"# + NSRegularExpression.escapedPattern(for: ack) + #"(?![\p{L}])"# : NSRegularExpression.escapedPattern(for: ack),
+                        options: .regularExpression) != nil
+            }
+    }
+
+    /// You answered, and all they wrote since is short and question-free, with a thanks / ok among it: the loop
+    /// is closed, nothing's owed.
+    static func closedWithThanks(_ timeline: [SlackMessage], me: String) -> Bool {
+        guard let mine = timeline.filter({ $0.user == me }).map(\.date).max() else { return false }
+        let after = timeline.filter { $0.user != me && $0.date > mine }
+        return !after.isEmpty
+            && after.allSatisfy { !$0.text.contains("?") && $0.text.split(whereSeparator: \.isWhitespace).count <= 8 }
+            && after.contains { isAcknowledgment($0.text) }
+    }
+
+    /// Teammates' messages in a DM (or, in a group DM, ones that @-mention you) since `since`: candidates for things
+    /// they asked you to do. Mentions in channels come from search instead.
+    public static func asksForYou(in messages: [SlackMessage], conversation: SlackConversation, me: String,
+                                  since: Date) -> [SlackMatch] {
+        var seen = Set<String>()
+        return messages.filter { m in
+            m.isHuman && m.user != me && m.date >= since && seen.insert(m.ts).inserted
+                && (!conversation.isGroup || m.text.contains("<@\(me)"))
+        }
+        .map { m in
+            SlackMatch(channelId: conversation.id, place: conversation.isGroup ? .groupDM : .dm, ts: m.ts,
+                       threadTs: m.threadTs == m.ts ? nil : m.threadTs, user: m.user, text: m.text, permalink: nil)
+        }
     }
 
     /// Whether a mention is worth a conversations.replies call: not yours, not in a DM (DMs are covered above),

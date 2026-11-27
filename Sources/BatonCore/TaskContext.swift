@@ -66,7 +66,7 @@ public enum TaskContext {
                     ? "Approved — waiting on checks for \(pr.shortName)"
                     : "Waiting on \(reviewPhrase(pr.requestedReviewers))"
                 out.append(TaskWaiting(kind: .onOthers, text: text, since: item.since, url: pr.url))
-            case .work, .move, .slack:
+            case .work, .move, .slack, .promise:
                 break
             }
         }

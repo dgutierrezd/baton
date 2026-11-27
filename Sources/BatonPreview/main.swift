@@ -47,6 +47,25 @@ let scenarios: [Scenario] = [
         return s
     }()),
     Scenario(name: "slack-only", state: loaded(SampleData.slackOnly)),
+    Scenario(name: "promises", state: {
+        var plan = SampleData.medium
+        let promises = [
+            Promise(channelId: "D3", ts: "4", teamId: "T", to: "Harold Sipe", text: "Can you check QL-1937 when you get a chance?",
+                    title: "Check QL-1937 with the care-center team before the release", askedBy: "Harold Sipe",
+                    made: now.addingTimeInterval(-4 * 86_400), due: now.addingTimeInterval(-3 * 86_400), duePhrase: ""),
+            Promise(channelId: "D1", ts: "1", teamId: "T", to: "Priya", text: "I'll look over the rollout plan after lunch",
+                    title: "Look over the rollout plan", made: now.addingTimeInterval(-14_400), due: now.addingTimeInterval(-1_800),
+                    duePhrase: "after lunch"),
+            Promise(channelId: "C1", ts: "2", teamId: "T", to: "#design-crit", text: "Let me check the empty state on small phones",
+                    title: "Check the empty state on small phones", made: now.addingTimeInterval(-3_600),
+                    due: now.addingTimeInterval(3 * 3_600), duePhrase: ""),
+            Promise(channelId: "D2", ts: "3", teamId: "T", to: "Diego", text: "Te aviso mañana",
+                    title: "Avisarle a Diego", made: now, due: now.addingTimeInterval(26 * 3_600), duePhrase: "mañana"),
+        ]
+        plan.promises = Planner.build(github: GitHubSnapshot(viewer: "me"), myIssues: [], linkedIssues: [:],
+                                      promises: promises, now: now).promises
+        return loaded(plan)
+    }()),
     Scenario(name: "claude-status", state: {
         var s = loaded(SampleData.medium)
         let keys = SampleData.medium.later.compactMap(\.issue?.key)
@@ -256,6 +275,7 @@ MainActor.assumeIsolated {
     }
     if args.count > 2, args[2] == "news" {
         renderNewsPreviews()
+        renderMorningBriefPreview()
         exit(0)
     }
     if args.count > 2, args[2] == "intro" {

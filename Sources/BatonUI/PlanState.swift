@@ -45,6 +45,12 @@ public struct PlanState {
         self.startWork = startWork; self.standup = standup; self.now = now
     }
 
+    /// Which sheet replaces the list (nil while the list shows).
+    var panelKind: String? {
+        startWork != nil ? "start" : finish != nil ? "finish" : standup != nil ? "standup"
+            : reply != nil ? "reply" : nudge != nil ? "nudge" : why != nil ? "why" : nil
+    }
+
     /// A sheet (Start or Standup) replaces the list while open.
     public var hasPanel: Bool { startWork != nil || standup != nil || reply != nil || nudge != nil || why != nil || finish != nil }
 
@@ -85,6 +91,11 @@ public struct PlanActions {
     public var finish: (JiraIssue) -> Void
     /// Opens the Task window for a ticket key. Nil = rows open in the browser as before.
     public var openTask: ((String) -> Void)?
+
+    /// Promises you made in Slack: kept it, push it to tomorrow, or drop it.
+    public var keepPromise: (Promise) -> Void = { _ in }
+    public var postponePromise: (Promise) -> Void = { _ in }
+    public var dropPromise: (Promise) -> Void = { _ in }
 
     // On-device AI. Drafting is local; sending, posting and commenting only happen from a confirmation dialog.
     /// "Reply…": opens the panel and starts an on-device draft.

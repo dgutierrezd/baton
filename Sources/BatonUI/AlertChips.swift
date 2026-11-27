@@ -43,6 +43,7 @@ private struct AlertChip: View {
         switch group.kind {
         case .claude: .batonAccent
         case .pullRequests: group.detail.contains(" with ") ? .batonDanger : .batonPositive
+        case .promises: group.detail.contains("overdue") ? .batonDanger : .batonAccent
         case .reviews, .slack, .jira: .secondary
         }
     }

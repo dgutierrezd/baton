@@ -138,6 +138,49 @@ extension AnyTransition {
     }
 }
 
+extension AnyTransition {
+    /// What fills the list's slot (the list, or a sheet in its place) opens or closes like a row, so the
+    /// popover's height moves through the swap instead of jumping to the new one. Reduce Motion: opacity only.
+    /// The outgoing one is gone within a few frames: SwiftUI stops resizing a view's AppKit backing (the
+    /// scroll view) once it's on its way out, so it can't be clipped to its closing height — only faded.
+    static func planSlot(reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(
+            insertion: .modifier(active: SlotCollapse(fraction: 0, fade: 2), identity: SlotCollapse(fraction: 1, fade: 2)),
+            removal: .modifier(active: SlotCollapse(fraction: 0, fade: 8), identity: SlotCollapse(fraction: 1, fade: 8)))
+    }
+}
+
+private struct SlotCollapse: ViewModifier {
+    var fraction: CGFloat
+    /// Opacity is `fraction` to this power: higher fades sooner on the way out.
+    var fade: Double
+    func body(content: Content) -> some View {
+        SlotCollapseLayout(fraction: fraction) { content }
+            .opacity(pow(Double(min(max(fraction, 0), 1)), fade))
+    }
+}
+
+/// `CollapseLayout` for the slot's scroll view: reports `fraction` of its ideal height (at most the proposed
+/// height, the list's cap) and sizes the scroll view to exactly that. A scroll view clips its own content;
+/// `.clipped()` doesn't clip AppKit-backed views, so a closing slot drew over its neighbour.
+private struct SlotCollapseLayout: Layout {
+    var fraction: CGFloat
+    var animatableData: CGFloat {
+        get { fraction }
+        set { fraction = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let ideal = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: ideal.width, height: min(ideal.height * min(max(fraction, 0), 1), proposal.height ?? .infinity))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 /// Shows the top `fraction` of its content, fading as it closes.
 private struct Collapse: ViewModifier {
     var fraction: CGFloat

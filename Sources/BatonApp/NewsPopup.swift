@@ -18,6 +18,17 @@ enum StatusItem {
         button(in: content)?.performClick(nil)
     }
 
+    /// Where a card of `size` goes: centred under the icon, kept on screen.
+    static func cardFrame(size: NSSize) -> NSRect? {
+        let anchor = frame()
+        let screen = NSScreen.screens.first { anchor.map(NSRect.intersects($0.frame)) ?? false } ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else { return nil }
+        let x = min(max((anchor?.midX ?? visible.maxX - size.width / 2) - size.width / 2, visible.minX + 4),
+                    visible.maxX - size.width - 4)
+        let top = (anchor?.minY ?? visible.maxY) - 2
+        return NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
+    }
+
     private static func window() -> NSWindow? {
         NSApp.windows
             .filter { $0.className.contains("StatusBarWindow") && $0.isVisible && $0.frame.width < 400 }
@@ -86,13 +97,7 @@ final class NewsPopup {
         self.panel = panel
         panel.contentView = host
 
-        let anchor = StatusItem.frame()
-        let screen = NSScreen.screens.first { anchor.map(NSRect.intersects($0.frame)) ?? false } ?? NSScreen.main
-        guard let visible = screen?.visibleFrame else { return }
-        let x = min(max((anchor?.midX ?? visible.maxX - size.width / 2) - size.width / 2, visible.minX + 4),
-                    visible.maxX - size.width - 4)
-        let top = (anchor?.minY ?? visible.maxY) - 2
-        let end = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
+        guard let end = StatusItem.cardFrame(size: size) else { return }
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if !panel.isVisible {

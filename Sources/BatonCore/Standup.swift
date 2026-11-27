@@ -52,6 +52,14 @@ public struct Standup: Sendable, Equatable {
                 && a.toReview.map(\.change) == b.toReview.map(\.change) && a.blockers.map(\.change) == b.blockers.map(\.change)
         }
 
+        /// What you got done, one line each, for the morning brief: "Merged my fix to …", "Reviewed ana's PR …",
+        /// "Moved QL-2043 … to Done".
+        public var recap: [String] {
+            merged.map { "Merged \($0.phrase(owner: "my"))" }
+                + reviewed.map { "Reviewed \($0.change.theirs($0.who))" }
+                + moved.map { "Moved \($0.change.phrase) to \($0.to)" }
+        }
+
         var isEmpty: Bool {
             merged.isEmpty && reviewed.isEmpty && moved.isEmpty && working.isEmpty && toMerge.isEmpty && toReview.isEmpty
                 && blockers.isEmpty

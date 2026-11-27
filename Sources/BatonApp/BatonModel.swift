@@ -41,6 +41,7 @@ enum Pref {
     static let clipboardHotKey = "clipboardHotKey" // ClipboardHotKey raw value
     static let askHotKey = "askHotKey"                 // AskHotKey raw value
     static let newsPopups = "newsPopups"               // a card under the menu-bar icon when something new arrives
+    static let promises = "promises"                   // track the promises you make in Slack (Promises.swift)
 
     static let defaultJiraSite = "https://quilthealth1.atlassian.net"
     static let defaultStartRepo = "quilthealth/platform"
@@ -175,6 +176,11 @@ final class BatonModel {
 
     // Slack: everything stays in memory except the snooze/handled keys (no message text is stored or logged).
     @ObservationIgnored private var slackItems: [SlackItem] = []
+    /// Promise tracker: what you told people you'd do (saved on this Mac, PromiseStore).
+    @ObservationIgnored private let promiseStore = PromiseStore(file: PromiseStore.defaultFile)
+    @ObservationIgnored private lazy var promiseData = promiseStore.load()
+    /// DM channel id → the other person's user id (to say who a promise is for).
+    @ObservationIgnored private var dmPartners: [String: String] = [:]
     @ObservationIgnored private var slackHidden = SlackRadar.pruned(Pref.slackHiddenValue, now: Date())
     @ObservationIgnored private var slackIdentity: SlackIdentity?
     @ObservationIgnored private var slackNames: [String: String] = [:]
@@ -274,13 +280,15 @@ final class BatonModel {
         jiraStatusesAreDefault = filter.isDefault
         guard let f = lastFetch else { return }
         var built = Planner.build(github: f.github, myIssues: f.mine, linkedIssues: f.linked, projects: projectKeys,
-                                  jiraStatuses: filter, slack: SlackRadar.visible(slackItems, hidden: slackHidden, now: Date()))
+                                  jiraStatuses: filter, slack: SlackRadar.visible(slackItems, hidden: slackHidden, now: Date()),
+                                  promises: Pref.bool(Pref.promises, default: true) ? promiseData.promises : [])
         // Jira in the popover is only To Do + In Progress: no "Done — move it" section.
         built.move = []
         builtPlan = built
         pending.settle(with: built)
         publish()
         noticeNews(in: built, from: source)
+        remindPromises()
     }
 
     /// Only fresh fetches announce: a status-filter change or a snooze just marks what's visible as seen. Each
@@ -356,16 +364,29 @@ final class BatonModel {
             let rules = Pref.slackRules
             var found: [SlackItem] = []
 
-            // 1. DMs and group DMs: is the latest message someone else's, and still unanswered?
-            for c in SlackRadar.recent(try await slack.directConversations()) {
+            // 1. DMs and group DMs: is the latest message from someone else (top level or in a thread), with nothing
+            //    from you after it anywhere in the conversation, and no reaction or thread reply from you?
+            let direct = try await slack.directConversations()
+            for c in direct { if let user = c.user { dmPartners[c.id] = user } }
+            /// Teammates' messages that may ask you to do something (action items), gathered on the way.
+            var asks: [SlackMatch] = []
+            for c in SlackRadar.recent(direct) {
                 let history = try await slack.history(channel: c.id, oldest: now.addingTimeInterval(-rules.lookBack))
-                if let item = SlackRadar.unansweredDM(c, history: history, me: me.userId, teamId: me.teamId, now: now, rules: rules) {
+                var threads: [SlackMessage] = []
+                for ts in SlackRadar.threadsToRead(history, now: now, rules: rules) {
+                    threads += try await slack.replies(channel: c.id, thread: ts, oldest: ts)
+                }
+                if let item = SlackRadar.unansweredDM(c, history: history, threads: threads, me: me.userId, teamId: me.teamId,
+                                                      now: now, rules: rules) {
                     found.append(item)
                 }
+                asks += SlackRadar.asksForYou(in: history + threads, conversation: c, me: me.userId,
+                                              since: now.addingTimeInterval(-PromiseDetector.lookBack))
             }
 
             // 2. @-mentions in channels: did you react or reply in the thread after it?
             let mentions = try await slack.searchMentions(of: me.userId, after: now.addingTimeInterval(-rules.lookBack))
+            asks += mentions.filter { $0.user != me.userId }
             for m in mentions where !slackAnswered.contains(m.key) && !found.contains(where: { $0.id == m.key })
                 && SlackRadar.needsThreadCheck(m, me: me.userId, now: now, rules: rules) {
                 let thread = try await slack.replies(channel: m.channelId, thread: m.threadTs ?? m.ts, oldest: m.ts)
@@ -386,6 +407,11 @@ final class BatonModel {
             names[me.userId] = "you"
             slackItems = SlackRadar.finalize(found, names: names)
             slackError = nil
+
+            // 3. Action items: what you said you'd do (your sent messages) and what teammates asked of you.
+            if Pref.bool(Pref.promises, default: true) {
+                try await trackPromises(slack, me: me, asks: asks, now: now)
+            }
         } catch SlackClient.Failure.rateLimited(let seconds) {
             slackRetryAfter = Date().addingTimeInterval(max(seconds, 30))   // keep the last results; try again later
         } catch {
@@ -405,6 +431,121 @@ final class BatonModel {
                 catch { actionMessage = "Couldn't open the message in Slack: \(error)" }
             }
         }
+    }
+
+    // MARK: - Promises
+
+    /// Reads the messages you sent in the last few days: new commitments are added (each message is checked once,
+    /// confirmed by the on-device model when it's available), and a later "done" / "listo" in the same conversation
+    /// marks an open promise kept.
+    private func trackPromises(_ slack: SlackClient, me: SlackIdentity, asks: [SlackMatch], now: Date) async throws {
+        let mine = try await slack.searchOwnMessages(of: me.userId, after: now.addingTimeInterval(-PromiseDetector.lookBack))
+            .filter { $0.user == nil || $0.user == me.userId }
+            .sorted { $0.ts < $1.ts }
+        var data = promiseData
+        for m in mine {
+            let sent = SlackRadar.date(m.ts)
+            let text = SlackRadar.snippet(m.text, names: slackNames.merging([me.userId: "you"]) { $1 }, limit: 400)
+            if PromiseDetector.looksDone(text) {
+                for i in data.promises.indices where data.promises[i].status == .open
+                    && data.promises[i].channelId == m.channelId && data.promises[i].threadTs == m.threadTs
+                    && SlackRadar.date(data.promises[i].ts) < sent {
+                    data.promises[i].status = .kept
+                }
+            }
+            guard data.checked[m.key] == nil else { continue }
+            data.checked[m.key] = now
+            guard let found = PromiseDetector.find(in: text, sentAt: sent) else { continue }
+            var title: String?
+            if let model = ai?.model, model.availability.isAvailable,
+               let answer = try? await model.complete(PromiseAI.prompt(found.sentence)) {
+                let verdict = PromiseAI.parse(answer, sentence: found.sentence)
+                guard verdict.isPromise else { continue }
+                title = verdict.title
+            }
+            data.promises.append(Promise(channelId: m.channelId, ts: m.ts, threadTs: m.threadTs, teamId: me.teamId,
+                                         to: await promiseRecipient(m, slack: slack), text: found.sentence, title: title,
+                                         made: sent, due: found.due, duePhrase: found.phrase,
+                                         nudged: PromiseDetector.isPastDue(found, now: now), permalink: m.permalink))
+        }
+        // What teammates asked you (DMs, and mentions in channels and group DMs).
+        for m in asks.sorted(by: { $0.ts < $1.ts }) where data.checked[m.key] == nil {
+            data.checked[m.key] = now
+            let sent = SlackRadar.date(m.ts)
+            guard now.timeIntervalSince(sent) <= PromiseDetector.lookBack, let from = m.user,
+                  let found = PromiseDetector.findRequest(in: SlackRadar.snippet(m.text, names: slackNames.merging([me.userId: "you"]) { $1 }, limit: 400),
+                                                          sentAt: sent)
+            else { continue }
+            var title: String?
+            if let model = ai?.model, model.availability.isAvailable,
+               let answer = try? await model.complete(PromiseAI.requestPrompt(found.sentence)) {
+                let verdict = PromiseAI.parse(answer, sentence: found.sentence)
+                guard verdict.isPromise else { continue }
+                title = verdict.title
+            }
+            if slackNames[from] == nil, let name = try? await slack.userName(from) { slackNames[from] = name }
+            let asker = slackNames[from] ?? m.userName ?? "A teammate"
+            // You may have answered "listo" in the same conversation since: it's done.
+            let done = mine.contains { $0.channelId == m.channelId && $0.threadTs == m.threadTs && $0.ts > m.ts
+                && PromiseDetector.looksDone(SlackRadar.snippet($0.text, names: slackNames, limit: 400)) }
+            data.promises.append(Promise(channelId: m.channelId, ts: m.ts, threadTs: m.threadTs, teamId: me.teamId,
+                                         to: await promiseRecipient(m, slack: slack), text: found.sentence, title: title,
+                                         askedBy: asker, made: sent, due: found.due, duePhrase: found.phrase,
+                                         status: done ? .kept : .open, nudged: PromiseDetector.isPastDue(found, now: now),
+                                         permalink: m.permalink))
+        }
+        guard data != promiseData else { return }
+        promiseData = data
+        try? promiseStore.save(data)
+    }
+
+    /// "Harold Sipe" for a DM, "#product" for a channel, "a group DM".
+    private func promiseRecipient(_ m: SlackMatch, slack: SlackClient) async -> String {
+        switch m.place {
+        case .channel(let name): return "#\(name)"
+        case .groupDM: return "a group DM"
+        case .dm:
+            guard let user = dmPartners[m.channelId] else { return "a DM" }
+            if slackNames[user] == nil, let name = try? await slack.userName(user) { slackNames[user] = name }
+            return slackNames[user] ?? "a DM"
+        }
+    }
+
+    func keepPromise(_ p: Promise) {
+        updatePromise(p.id) { $0.status = .kept }
+        leave(["promise:\(p.id)"], RowExit(symbol: "checkmark.circle.fill", label: "Done — nice"))
+    }
+
+    func dropPromise(_ p: Promise) {
+        updatePromise(p.id) { $0.status = .dropped }
+        leave(["promise:\(p.id)"], RowExit(symbol: "xmark.circle", label: "Removed", positive: false))
+    }
+
+    /// Tomorrow at the same time (at least 11:00): the row stays, with its new deadline.
+    func postponePromise(_ p: Promise) {
+        let cal = Calendar.current
+        let base = cal.date(byAdding: .day, value: 1, to: max(p.due, Date())) ?? p.due
+        let hour = max(cal.component(.hour, from: p.due), 11)
+        let due = cal.date(bySettingHour: hour, minute: 0, second: 0, of: base) ?? base
+        updatePromise(p.id) { $0.due = due; $0.duePhrase = "pushed to tomorrow"; $0.nudged = false }
+        actionMessage = "Pushed to \(due.formatted(.dateTime.weekday(.wide).hour().minute())). Tell \(p.to) if they're waiting on it."
+        replan()
+    }
+
+    private func updatePromise(_ id: String, _ change: (inout Promise) -> Void) {
+        guard let i = promiseData.promises.firstIndex(where: { $0.id == id }) else { return }
+        change(&promiseData.promises[i])
+        try? promiseStore.save(promiseData)
+    }
+
+    /// A card under the menu-bar icon about an hour before a promise is due (once per promise).
+    private func remindPromises() {
+        guard Pref.bool(Pref.promises, default: true) else { return }
+        let open = promiseData.promises.filter { $0.status == .open }
+        let news = PlanNewsDetector.promiseReminders(open, now: Date())
+        guard !news.isEmpty else { return }
+        for n in news { updatePromise(String(n.id.dropFirst("promise:".count))) { $0.nudged = true } }
+        if Pref.bool(Pref.newsPopups, default: true) { NewsPopup.shared.show(news) }
     }
 
     func snoozeSlack(_ item: SlackItem) {
@@ -614,14 +755,13 @@ final class BatonModel {
         NSPasteboard.general.setString(string, forType: .string)
     }
 
-    /// Once a day, on the first refresh after the morning hour.
+    /// Once a day after the morning hour, when you're at the Mac (MorningBriefController).
     private func maybeSendMorningBrief() {
-        let hour = Pref.morningHourValue
-        let now = Date()
-        let today = now.formatted(.iso8601.year().month().day())
-        guard Calendar.current.component(.hour, from: now) >= hour,
-              Pref.defaults.string(forKey: Pref.lastBriefDay) != today else { return }
-        Pref.defaults.set(today, forKey: Pref.lastBriefDay)
+        MorningBriefController.shared.showIfDue()
+    }
+
+    /// The brief's copy in Notification Center (sent when the card shows, so it's never sent to an empty room).
+    func sendMorningBriefNotification() {
         notifier.morningBrief(plan)
     }
 
@@ -759,6 +899,9 @@ final class BatonModel {
         actions.prepareFinish = { self.prepareFinish($0) }
         actions.confirmFinish = { self.confirmFinish($0) }
         actions.openTerminal = { ClaudeSessions.shared.openTerminal() }
+        actions.keepPromise = { self.keepPromise($0) }
+        actions.postponePromise = { self.postponePromise($0) }
+        actions.dropPromise = { self.dropPromise($0) }
         ai?.wire(&actions)
         return actions
     }

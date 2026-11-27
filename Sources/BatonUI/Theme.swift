@@ -17,6 +17,8 @@ extension Color {
     public static let batonAccent = adaptive(light: 0x3656E0, dark: 0x4A69F2)
     /// Failing, blocked, overdue (≥ 4.5:1 on the popover in both appearances).
     public static let batonDanger = adaptive(light: 0xB83A34, dark: 0xEF6B63)
+    /// Text on a soft red badge ("3d overdue"): a shade deeper than `batonDanger` so it stays ≥ 4.5:1 on the wash.
+    public static let batonDangerOnWash = adaptive(light: 0xA02E29, dark: 0xFF8F87)
     /// Ready to merge / approved: a muted green, not a neon one.
     public static let batonPositive = adaptive(light: 0x2C7A4B, dark: 0x5DBB82)
     /// Quiet fills: wells behind icons, cards, hover.

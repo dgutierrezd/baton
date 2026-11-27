@@ -21,6 +21,10 @@ public struct PlanView: View {
     @AppStorage("section.collapsed.later") private var laterCollapsed = false
     @AppStorage("section.collapsed.move") private var moveCollapsed = false
     @AppStorage("section.collapsed.waiting") private var waitingCollapsed = false
+    @AppStorage("section.collapsed.promises") private var promisesCollapsed = false
+    /// Collapse state as toggled here, ahead of the stored value: an `@AppStorage` write reaches the view in a
+    /// later update without the toggle's animation (the section snapped shut in one frame), `@State` keeps it.
+    @State private var collapsedNow: [String: Bool] = [:]
     @State private var selection: String?
     @State private var mergeCandidate: PullRequest?
     @FocusState private var focused: Bool
@@ -38,7 +42,10 @@ public struct PlanView: View {
         ScrollViewReader { proxy in
             PopoverStack(screenHeight: screenHeight) {
                 top
-                list.layoutValue(key: PopoverStack.Scrolls.self, value: true)
+                // One subview: a Layout leaves a view that's on its way out where it was (over its successor);
+                // the VStack stacks the outgoing and incoming slot while they swap.
+                VStack(spacing: 0) { list }
+                    .layoutValue(key: PopoverStack.Scrolls.self, value: true)
                 VStack(spacing: 0) {
                     Divider()
                     PlanFooter(state: state, actions: actions)
@@ -79,6 +86,7 @@ public struct PlanView: View {
                 selection = PlanSelection.reconcile(selection, old: old, new: new)
             }
             .onAppear { focused = true }
+            .onChange(of: [nowCollapsed, laterCollapsed, moveCollapsed, waitingCollapsed, promisesCollapsed]) { collapsedNow = [:] }
         }
         .mergeConfirmation($mergeCandidate, merge: actions.merge)
     }
@@ -96,34 +104,38 @@ public struct PlanView: View {
         }
     }
 
+    /// The list, or the sheet that replaces it, each in its own scroll view (a sheet taller than the cap scrolls
+    /// too). Each swap opens one and closes the other (`.planSlot`).
     @ViewBuilder private var list: some View {
         if let draft = state.startWork {
-            StartWorkPanel(draft: draft, actions: actions)
-                .id(draft.issue.key)
+            slot(StartWorkPanel(draft: draft, actions: actions), id: draft.issue.key)
         } else if let draft = state.finish {
-            FinishPanel(draft: draft, actions: actions)
-                .id("finish:\(draft.issue.key):\(draft.loading)")
+            slot(FinishPanel(draft: draft, actions: actions), id: "finish:\(draft.issue.key):\(draft.loading)")
         } else if let draft = state.standup {
-            StandupPanel(draft: draft, actions: actions, canPolish: state.ai.canPolish)
-                .id(draft.text == nil ? "loading" : "ready")
+            slot(StandupPanel(draft: draft, actions: actions, canPolish: state.ai.canPolish),
+                 id: draft.text == nil ? "loading" : "ready")
         } else if let reply = state.reply {
-            ReplyPanel(state: reply, actions: actions)
-                .id("reply:\(reply.item.id)")
-                .transition(.opacity)
+            slot(ReplyPanel(state: reply, actions: actions), id: "reply:\(reply.item.id)")
         } else if let nudge = state.nudge {
-            NudgePanel(state: nudge, actions: actions)
-                .id("nudge:\(nudge.pr.id)")
-                .transition(.opacity)
+            slot(NudgePanel(state: nudge, actions: actions), id: "nudge:\(nudge.pr.id)")
         } else if let why = state.why {
-            WhyPanel(state: why, actions: actions)
-                .id("why:\(why.pr.id)")
-                .transition(.opacity)
+            slot(WhyPanel(state: why, actions: actions), id: "why:\(why.pr.id)")
         } else if staticList {
             // Snapshot rendering: ImageRenderer can't draw NSScrollView content.
             listContent
         } else {
-            ScrollView(.vertical) { listContent }
+            slot(listContent, id: "list")
+        }
+    }
+
+    @ViewBuilder private func slot(_ content: some View, id: String) -> some View {
+        if staticList {
+            content.id(id)
+        } else {
+            ScrollView(.vertical) { content }
                 .scrollBounceBehavior(.basedOnSize)
+                .id(id)
+                .transition(.planSlot(reduceMotion: reduceMotion))
         }
     }
 
@@ -161,6 +173,8 @@ public struct PlanView: View {
         return [
             SectionSpec(id: "now", title: "Do now", subtitle: "Others are waiting, or it's ready to ship",
                         symbol: "bolt", tint: .primary, groups: nowGroups.filter { !$0.items.isEmpty }),
+            SectionSpec(id: "promises", title: "Action items", subtitle: "From your own Slack messages: what you said you'd do, by deadline",
+                        symbol: "checklist", tint: .primary, groups: [.init(items: state.plan.promises)]),
             SectionSpec(id: "later", title: "My tickets", subtitle: state.jiraStatusesSubtitle,
                         symbol: "ticket", tint: .primary,
                         groups: split ? [.init(title: "In Progress", items: inFlight), .init(title: "To Do", items: todo)]
@@ -172,12 +186,25 @@ public struct PlanView: View {
         ].filter { !$0.items.isEmpty }
     }
 
-    private func collapsedBinding(_ id: String) -> Binding<Bool> {
+    private func storedCollapsed(_ id: String) -> Binding<Bool> {
         switch id {
         case "now": $nowCollapsed
         case "later": $laterCollapsed
+        case "promises": $promisesCollapsed
         case "move": $moveCollapsed
         default: $waitingCollapsed
+        }
+    }
+
+    /// Reads the toggled value while it's fresh (else the stored one); writes both, the state in the caller's
+    /// transaction so the section opens and closes with it.
+    private func collapsedBinding(_ id: String) -> Binding<Bool> {
+        let stored = storedCollapsed(id)
+        return Binding {
+            collapsedNow[id] ?? stored.wrappedValue
+        } set: { value in
+            collapsedNow[id] = value
+            stored.wrappedValue = value
         }
     }
 
@@ -243,6 +270,29 @@ public struct PlanView: View {
             .padding(.horizontal, 12)
             .padding(.top, 12)
         }
+    }
+}
+
+extension View {
+    /// Sheets and the message bar open and close like rows (the app sets them without an animation). Apply it
+    /// outside whatever sizes the window to the popover (`TopAnchor`), so the window follows every frame;
+    /// inside it, the content would animate while the window snapped.
+    public func animatesPlanChanges(_ state: PlanState) -> some View {
+        modifier(PlanChangeAnimation(key: .init(panel: state.panelKind, message: state.actionMessage != nil)))
+    }
+}
+
+private struct PlanChangeAnimation: ViewModifier {
+    struct Key: Equatable {
+        var panel: String?
+        var message: Bool
+    }
+    let key: Key
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        // Reduce Motion: a short crossfade, the height changes in one step.
+        content.animation(PlanMotion.list(reduceMotion: reduceMotion) ?? .easeOut(duration: 0.15), value: key)
     }
 }
 
@@ -413,6 +463,7 @@ struct Banner: View {
 struct ActionMessageBar: View {
     let message: String
     let dismiss: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var inProgress: Bool { message.hasSuffix("…") }
     private var failed: Bool { message.hasPrefix("Couldn't") }
@@ -449,7 +500,8 @@ struct ActionMessageBar: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.batonHairline))
         .padding(.horizontal, 12)
         .padding(.bottom, 10)
-        .transition(.opacity.combined(with: .offset(y: -4)))
+        // Opens like a row (an opacity-only change would hand the window its new height in one step).
+        .transition(.planRow(reduceMotion: reduceMotion))
     }
 }
 

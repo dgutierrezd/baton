@@ -10,18 +10,24 @@ extension PlanItem {
     /// For Slack items this is the message snippet (rows put "Maria · DM · 5h" above it).
     var displayTitle: String {
         if let slack { return slack.text }
+        if let promise { return promise.title }
         if showsIssueFirst, let issue { return issue.summary }
         return pr?.title ?? title
     }
 
     var primaryURL: URL {
         if let slack { return slack.permalink ?? slack.deepLink }
+        // The Slack app when it's installed, else the web permalink.
+        if let promise {
+            return NSWorkspace.shared.urlForApplication(toOpen: promise.deepLink) != nil ? promise.deepLink
+                : (promise.permalink ?? promise.deepLink)
+        }
         if showsIssueFirst, let issue { return issue.url }
         return pr?.url ?? issue?.url ?? URL(string: "about:blank")!
     }
 
     var openTargetName: String {
-        if slack != nil { return "the message in Slack" }
+        if slack != nil || promise != nil { return "the message in Slack" }
         if showsIssueFirst, let issue { return "\(issue.key) in Jira" }
         if let pr { return "\(pr.shortName) on GitHub" }
         return issue.map { "\($0.key) in Jira" } ?? "item"
@@ -45,6 +51,7 @@ extension PlanItem {
         case .move: "arrow.right.circle"
         case .waiting: pr?.review == .approved ? "checkmark.circle" : "clock"
         case .slack: slack?.place == .dm ? "bubble.left" : slack?.place == .groupDM ? "bubble.left.and.bubble.right" : "at"
+        case .promise: "checklist"
         }
     }
 
@@ -53,7 +60,8 @@ extension PlanItem {
         switch kind {
         case .merge: .batonPositive
         case .fix: .batonDanger
-        case .review, .reReview, .move, .work, .waiting, .slack: .secondary
+        // Action items: the due badge carries urgency, so the icon stays quiet.
+        case .review, .reReview, .move, .work, .waiting, .slack, .promise: .secondary
         }
     }
 
@@ -69,6 +77,9 @@ extension PlanItem {
         case .work: return "\(issue?.category == .todo ? "Start" : "Continue") \(issue?.key ?? name)"
         case .waiting: return "Waiting on reviewers for \(name)"
         case .slack: return "Reply to \(slack?.fromName ?? "a teammate")"
+        case .promise:
+            if let asked = promise?.askedBy { return "Do what \(asked) asked" }
+            return "Do what you told \(promise?.to ?? "a teammate")"
         }
     }
 
@@ -82,6 +93,7 @@ extension PlanItem {
         case .move: return pr.map { "\($0.shortName) merged" }
         case .work: return issue?.status
         case .slack: return slack.map { "\($0.placeLabel) · \(age)" }
+        case .promise: return promise?.dueLabel(now: now)
         case .fix, .waiting: return nil
         }
     }

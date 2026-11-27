@@ -39,10 +39,12 @@ public struct SlackClient: Sendable {
                                                     ["types": "im,mpim", "exclude_archived": "true", "limit": "200"]))
     }
 
-    /// The newest top-level messages since `oldest`.
-    public func history(channel: String, oldest: Date, limit: Int = 5) async throws -> [SlackMessage] {
-        try Self.parseMessages(try await call("conversations.history",
-                                               ["channel": channel, "limit": "\(limit)", "oldest": Self.ts(oldest)]))
+    /// The newest top-level messages, keeping those since `oldest`. Slack is asked for the newest `limit` (no
+    /// `oldest` parameter): given only `oldest`, conversations.history pages from the *oldest* end of the range,
+    /// which hid your later replies and showed answered messages as unanswered.
+    public func history(channel: String, oldest: Date, limit: Int = 15) async throws -> [SlackMessage] {
+        try Self.parseMessages(try await call("conversations.history", ["channel": channel, "limit": "\(limit)"]))
+            .filter { $0.date >= oldest }
     }
 
     /// A thread from `oldest` (inclusive) on: the message itself and the replies after it.
@@ -56,6 +58,17 @@ public struct SlackClient: Sendable {
     public func searchMentions(of userId: String, after: Date, count: Int = 30) async throws -> [SlackMatch] {
         try Self.parseSearch(try await call("search.messages", ["query": Self.mentionQuery(userId, after: after),
                                                                  "sort": "timestamp", "sort_dir": "desc", "count": "\(count)"]))
+    }
+
+    /// Messages *you* sent since `after`, newest first (for the promise tracker).
+    public func searchOwnMessages(of userId: String, after: Date, count: Int = 50) async throws -> [SlackMatch] {
+        try Self.parseSearch(try await call("search.messages", ["query": Self.ownQuery(userId, after: after),
+                                                                 "sort": "timestamp", "sort_dir": "desc", "count": "\(count)"]))
+    }
+
+    /// `from:<@U123> after:2026-11-24` (search's `after:` is exclusive, so the day before).
+    public static func ownQuery(_ userId: String, after: Date, calendar: Calendar = .current) -> String {
+        mentionQuery(userId, after: after, calendar: calendar).replacingOccurrences(of: "<@\(userId)>", with: "from:<@\(userId)>")
     }
 
     /// Recent messages matching `query` (e.g. a ticket key), newest first.
@@ -180,7 +193,7 @@ public struct SlackClient: Sendable {
             return SlackMessage(ts: ts, user: m["user"] as? String, botId: m["bot_id"] as? String,
                                 subtype: m["subtype"] as? String, text: m["text"] as? String ?? "",
                                 threadTs: m["thread_ts"] as? String, replyUsers: m["reply_users"] as? [String] ?? [],
-                                reactors: Set(reactors))
+                                reactors: Set(reactors), latestReply: m["latest_reply"] as? String)
         }
     }
 

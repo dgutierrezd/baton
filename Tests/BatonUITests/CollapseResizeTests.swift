@@ -88,4 +88,37 @@ struct CollapseResizeTests {
         #expect(firstPass == expanded)
         #expect(h.height == expanded)
     }
+
+    /// Live, the list and every sheet sit in a scroll view (so a closing one clips); it must still report its
+    /// content's full height, so the popover is the chrome plus the sheet, nothing scrolled away.
+    @Test func sheetsInTheirScrollViewKeepTheirHeight() {
+        func fitting(_ view: some View) -> CGFloat {
+            let host = NSHostingView(rootView: AnyView(view))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        func popover(_ state: PlanState) -> CGFloat {
+            fitting(PlanView(state: state, actions: .inert, screenHeight: Self.roomyScreen))
+        }
+        let base = PlanState(plan: SampleData.short, lastRefresh: SampleData.now, now: SampleData.now)
+        var allClear = base
+        allClear.plan = Plan()
+        // Header and footer: the all-clear popover minus its list (the view and the list's bottom padding).
+        let chrome = popover(allClear) - fitting(AllClearView().padding(.bottom, 8).frame(width: PopoverMetrics.width))
+
+        var start = base
+        start.startWork = SampleData.startDraft
+        var standup = base
+        standup.standup = SampleData.standupDraft
+        let sheets: [(String, PlanState, CGFloat)] = [
+            ("start", start, fitting(StartWorkPanel(draft: SampleData.startDraft, actions: .inert).frame(width: PopoverMetrics.width))),
+            ("standup", standup, fitting(StandupPanel(draft: SampleData.standupDraft, actions: .inert, canPolish: false)
+                .frame(width: PopoverMetrics.width))),
+        ]
+        for (name, state, sheet) in sheets {
+            print("\(name): popover \(popover(state))pt = chrome \(chrome)pt + sheet \(sheet)pt?")
+            #expect(sheet > 150, "\(name)")
+            #expect(abs(popover(state) - (chrome + sheet)) < 1, "\(name)")
+        }
+    }
 }

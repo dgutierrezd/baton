@@ -65,6 +65,7 @@ public struct PendingRemovals: Sendable, Equatable {
         p.later.removeAll { hidden.contains($0.id) }
         p.move.removeAll { hidden.contains($0.id) }
         p.waiting.removeAll { hidden.contains($0.id) }
+        p.promises.removeAll { hidden.contains($0.id) }
         return p
     }
 
@@ -79,5 +80,5 @@ public struct PendingRemovals: Sendable, Equatable {
 
 extension Plan {
     /// Every row, section by section.
-    public var items: [PlanItem] { now + later + move + waiting }
+    public var items: [PlanItem] { now + later + move + waiting + promises }
 }
