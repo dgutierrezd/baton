@@ -106,6 +106,19 @@ struct PromiseDetectorTests {
         #expect(PromiseDetector.agreements(in: others, me: "UME", calendar: cal).isEmpty)
     }
 
+    @Test func onlyAnOpenProposalWaits() {
+        // "please review the designs" a minute ago: a request, read right away.
+        let ask = [line("UMANU", 11, 21, "Daniel please review the designs we just saw this morning")]
+        #expect(PromiseDetector.awaitingAgreement(in: ask, me: "UME", now: wed(11, 23), calendar: cal).isEmpty)
+        #expect(PromiseDetector.findRequest(in: ask[0].text, sentAt: ask[0].date, calendar: cal) != nil)
+        // "let's meet at 3?" with no yes yet: wait for it.
+        let open = [line("UME", 11, 20, "let's meet at 3?"), line("UME", 11, 21, "to go over the designs")]
+        #expect(PromiseDetector.awaitingAgreement(in: open, me: "UME", now: wed(11, 23), calendar: cal).count == 2)
+        // Accepted, or quiet for 15 minutes: nothing waits.
+        #expect(PromiseDetector.awaitingAgreement(in: open + [line("UANA", 11, 22, "dale")], me: "UME", now: wed(11, 23), calendar: cal).isEmpty)
+        #expect(PromiseDetector.awaitingAgreement(in: open, me: "UME", now: wed(11, 40), calendar: cal).isEmpty)
+    }
+
     @Test func clockTimes() {
         func t(_ s: String, at d: Date) -> Date? { PromiseDetector.clockTime(in: s, sentAt: d, calendar: cal)?.0 }
         #expect(t("a las 11", at: wed(10)) == wed(11))

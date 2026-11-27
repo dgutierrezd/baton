@@ -390,6 +390,20 @@ public enum PromiseDetector {
         return out
     }
 
+    /// Messages of a proposal that's still waiting for its yes: the exchange is recent (last message under
+    /// `exchangeGap` ago) and has a proposal nobody has accepted yet. Only these wait for a later refresh; plain
+    /// requests ("please review the designs") are read right away.
+    public static func awaitingAgreement(in lines: [Line], me: String, now: Date, calendar: Calendar = .current) -> Set<String> {
+        let recent = lines.filter { now.timeIntervalSince($0.date) < exchangeGap }.sorted { $0.ts < $1.ts }
+        guard let first = recent.firstIndex(where: { line in
+            let t = normalize(line.text)
+            return proposalCues.contains { t.contains($0) || t.hasPrefix($0.trimmingCharacters(in: .whitespaces)) }
+        }) else { return [] }
+        let proposer = recent[first].user
+        let accepted = recent[(first + 1)...].contains { $0.user != proposer && isAgreement($0.text) }
+        return accepted ? [] : Set(recent[first...].map(\.ts))
+    }
+
     /// "Listo", "Dale!", "si, a las 11", "sounds good 👍": short, and says yes.
     static func isAgreement(_ text: String) -> Bool {
         let t = normalize(text)

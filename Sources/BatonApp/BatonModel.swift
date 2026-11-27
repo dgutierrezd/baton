@@ -487,9 +487,7 @@ final class BatonModel {
                                              nudged: a.due <= now))
             }
             // A proposal still waiting for its yes: don't read those messages on their own yet.
-            if let last = lines.map(\.date).max(), now.timeIntervalSince(last) < PromiseDetector.exchangeGap {
-                covered.formUnion(lines.filter { now.timeIntervalSince($0.date) < PromiseDetector.exchangeGap }.map { "\(c.id):\($0.ts)" })
-            }
+            covered.formUnion(PromiseDetector.awaitingAgreement(in: lines, me: me.userId, now: now).map { "\(c.id):\($0)" })
         }
 
         for m in mine where !covered.contains(m.key) {
@@ -537,6 +535,9 @@ final class BatonModel {
             // You may have answered "listo" in the same conversation since: it's done.
             let done = mine.contains { $0.channelId == m.channelId && $0.threadTs == m.threadTs && $0.ts > m.ts
                 && PromiseDetector.looksDone(SlackRadar.snippet($0.text, names: slackNames, limit: 400)) }
+            // Sent twice (or edited and re-sent): one action item.
+            if data.promises.contains(where: { $0.channelId == m.channelId && $0.text == found.sentence
+                && abs($0.made.timeIntervalSince(sent)) < 3_600 }) { continue }
             data.promises.append(Promise(channelId: m.channelId, ts: m.ts, threadTs: m.threadTs, teamId: me.teamId,
                                          to: await promiseRecipient(m, slack: slack), text: found.sentence, title: title,
                                          askedBy: asker, made: sent, due: found.due, duePhrase: found.phrase,
