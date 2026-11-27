@@ -193,7 +193,11 @@ public enum PromiseDetector {
                               "can i get you to", "assigned to you", "for you to", "your turn",
                               "puedes ", "podrías", "podrias", "pudieras", "me ayudas", "me puedes", "me podrías", "me podrias",
                               "porfa", "por favor", "necesito que", "fíjate", "fijate", "revisa ", "revisas", "mira si",
-                              "acuérdate", "acuerdate", "no olvides", "te encargo", "te toca", "cuando puedas", "échale", "echale"]
+                              "acuérdate", "acuerdate", "no olvides", "te encargo", "te toca", "cuando puedas", "échale", "echale",
+                              "no se te olvide", "que no se te olvide", "no te olvides", "recuerda ", "recuerda que", "me avisas",
+                              "me cuentas", "me confirmas", "me mandas", "me envías", "me envias", "me pasas", "necesitamos que",
+                              "tienes que", "debes ", "hay que revisar", "remind me", "let me know", "lmk", "can you also",
+                              "i'd like you to", "would be great if you", "please take a look", "ptal"]
     /// "Can you hear me?", "thanks, please ignore": asks that aren't tasks.
     static let notRequests = ["can you hear", "can you see my screen", "can you see me", "please ignore", "never mind",
                               "nevermind", "no worries", "can you believe", "me escuchas", "me oyes", "me ves"]
@@ -442,8 +446,13 @@ public struct PromiseStore: Sendable {
     /// Kept and dropped promises (and messages already checked) are forgotten after this.
     public static let keepFor: TimeInterval = 14 * 86_400
 
+    /// Bumped when the detection rules change: messages already checked under older rules are read again.
+    public static let rulesVersion = 2
+
     public struct Contents: Codable, Sendable, Equatable {
         public var promises: [Promise] = []
+        /// The rules `checked` was built with (nil: before versions existed).
+        public var rules: Int?
         /// Message ids already looked at, so a message is checked (and asked of the model) once.
         public var checked: [String: Date] = [:]
         public init() {}
@@ -457,9 +466,19 @@ public struct PromiseStore: Sendable {
         return base.appendingPathComponent("Baton/Promises.json")
     }
 
+    /// Loads what's saved. Under newer rules, `checked` starts over (action items are kept; duplicates are skipped
+    /// by id), so recent messages get a second look.
     public func load() -> Contents {
         guard let data = try? Data(contentsOf: file),
-              let c = try? TaskNotesStore.decoder.decode(Contents.self, from: data) else { return Contents() }
+              var c = try? TaskNotesStore.decoder.decode(Contents.self, from: data) else {
+            var fresh = Contents()
+            fresh.rules = Self.rulesVersion
+            return fresh
+        }
+        if c.rules != Self.rulesVersion {
+            c.checked = [:]
+            c.rules = Self.rulesVersion
+        }
         return c
     }
 

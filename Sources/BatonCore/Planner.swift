@@ -259,10 +259,11 @@ public enum Planner {
                              projects: Set<String> = [], jiraStatuses: JiraStatusFilter = .default,
                              slack: [SlackItem] = [], promises: [Promise] = [], now: Date = Date()) -> Plan {
         var plan = Plan()
-        // Open promises due in the next three days (or already overdue), soonest first.
+        // Open action items due in the next three days (or already overdue), newest first: the instruction you just
+        // got is on top, not under days-old ones (each row's badge says what's overdue).
         plan.promises = promises
             .filter { $0.status == .open && $0.due.timeIntervalSince(now) < 3 * 86_400 }
-            .sorted { $0.due < $1.due }
+            .sorted { $0.made > $1.made }
             .map { PlanItem(kind: .promise, pr: nil, issue: nil, since: $0.made, promise: $0) }
         func issue(for pr: PullRequest) -> JiraIssue? {
             JiraKeys.find(in: pr, projects: projects).lazy.compactMap { key in

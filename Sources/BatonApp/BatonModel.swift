@@ -502,7 +502,9 @@ final class BatonModel {
             }
             guard data.checked[m.key] == nil else { continue }
             data.checked[m.key] = now
-            guard let found = PromiseDetector.find(in: text, sentAt: sent) else { continue }
+            // Already an action item (open, done or removed): never again, even when re-read under new rules.
+            guard !data.promises.contains(where: { $0.id == m.key }),
+                  let found = PromiseDetector.find(in: text, sentAt: sent) else { continue }
             var title: String?
             if let model = ai?.model, model.availability.isAvailable,
                let answer = try? await model.complete(PromiseAI.prompt(found.sentence)) {
@@ -516,7 +518,8 @@ final class BatonModel {
                                          nudged: PromiseDetector.isPastDue(found, now: now), permalink: m.permalink))
         }
         // What teammates asked you (DMs, and mentions in channels and group DMs).
-        for m in asks.sorted(by: { $0.ts < $1.ts }) where data.checked[m.key] == nil && !covered.contains(m.key) {
+        for m in asks.sorted(by: { $0.ts < $1.ts }) where data.checked[m.key] == nil && !covered.contains(m.key)
+            && !data.promises.contains(where: { $0.id == m.key }) {
             data.checked[m.key] = now
             let sent = SlackRadar.date(m.ts)
             guard now.timeIntervalSince(sent) <= PromiseDetector.lookBack, let from = m.user,

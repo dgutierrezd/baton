@@ -171,7 +171,7 @@ public struct PlanView: View {
         let slack = state.plan.now.filter { $0.kind == .slack }
         let nowGroups: [SectionSpec.Group] = [.init(items: work), .init(title: "Unanswered in Slack", items: slack)]
         return [
-            SectionSpec(id: "now", title: "Do now", subtitle: "Others are waiting, or it's ready to ship",
+            SectionSpec(id: "now", title: "Ghosted", subtitle: "People waiting on you (reviews, broken PRs, unanswered messages), or it's ready to ship",
                         symbol: "bolt", tint: .primary, groups: nowGroups.filter { !$0.items.isEmpty }),
             SectionSpec(id: "promises", title: "Action items", subtitle: "From your own Slack messages: what you said you'd do, by deadline",
                         symbol: "checklist", tint: .primary, groups: [.init(items: state.plan.promises)]),

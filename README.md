@@ -6,7 +6,7 @@ A macOS menu-bar partner for your workday. It links GitHub and Jira and tells yo
 
 | Section | What's in it |
 |---|---|
-| **Do now** | Your PRs **ready to merge** (approved, all checks passed, no conflicts) with a one-click **Merge…**. Your PRs with failing checks, conflicts or changes requested. PRs **waiting on your review**, oldest first, plus re-reviews when new commits land after your review. **Unanswered in Slack**: DMs and @-mentions you haven't replied or reacted to (optional, see below). |
+| **Ghosted** | Your PRs **ready to merge** (approved, all checks passed, no conflicts) with a one-click **Merge…**. Your PRs with failing checks, conflicts or changes requested. PRs **waiting on your review**, oldest first, plus re-reviews when new commits land after your review. **Unanswered in Slack**: DMs and @-mentions you haven't replied or reacted to (optional, see below). |
 | **My tickets** | Your Jira issues in **In Progress** and **To Do** (every status in Jira's To Do category, plus "In Progress") — review/QA statuses are left out. In progress first, then the top 5 to-dos by priority and due date, each with its status chip. To-dos get a **Start…** button. Pick other statuses in **Settings → Jira statuses to show**. |
 | **Done — move it** | Tickets that are behind the code: a PR merged but the ticket isn't Done, or you opened a PR but the ticket is still To Do. **Move…** shows the ticket's real transitions and pre-selects the right one. |
 | **Waiting on others** | Your PRs pending review, with how long they've waited. |

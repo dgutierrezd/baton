@@ -106,6 +106,27 @@ struct PromiseDetectorTests {
         #expect(PromiseDetector.agreements(in: others, me: "UME", calendar: cal).isEmpty)
     }
 
+    @Test func moreWaysToAsk() {
+        for text in ["No se te olvide revisar los diseños de displayed records para patients",
+                     "Por favor revisa los diseños de patients con el copy y status",
+                     "me avisas cuando lo subas", "recuerda actualizar el changelog", "PTAL when you can"] {
+            #expect(PromiseDetector.findRequest(in: text, sentAt: wed(10), calendar: cal) != nil, "\(text)")
+        }
+    }
+
+    @Test func newerRulesReadMessagesAgainButKeepItems() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = PromiseStore(file: dir.appendingPathComponent("p.json"))
+        var old = PromiseStore.Contents()
+        old.rules = PromiseStore.rulesVersion - 1
+        old.checked = ["D1:1": wed(9)]
+        old.promises = [Promise(channelId: "D1", ts: "1", teamId: "T", to: "Ana", text: "x", made: wed(9), due: wed(14), duePhrase: "")]
+        try store.save(old, now: wed(10))
+        let back = store.load()
+        #expect(back.checked.isEmpty && back.promises.count == 1 && back.rules == PromiseStore.rulesVersion)
+    }
+
     @Test func onlyAnOpenProposalWaits() {
         // "please review the designs" a minute ago: a request, read right away.
         let ask = [line("UMANU", 11, 21, "Daniel please review the designs we just saw this morning")]
@@ -185,6 +206,7 @@ struct PromiseDetectorTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = PromiseStore(file: dir.appendingPathComponent("p.json"))
         var c = PromiseStore.Contents()
+        c.rules = PromiseStore.rulesVersion
         let open = Promise(channelId: "D1", ts: "1", teamId: "T", to: "Ana", text: "a", made: wed(9), due: wed(14), duePhrase: "")
         var kept = Promise(channelId: "D1", ts: "2", teamId: "T", to: "Ana", text: "b", made: on(1, 9), due: on(1, 14), duePhrase: "")
         kept.status = .kept
@@ -199,19 +221,22 @@ struct PromiseDetectorTests {
 
 struct PromisePlanTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
-    private func promise(_ ts: String, dueIn hours: Double, status: Promise.Status = .open, nudged: Bool = false) -> Promise {
+    private func promise(_ ts: String, dueIn hours: Double, status: Promise.Status = .open, nudged: Bool = false,
+                         madeHoursAgo: Double = 1) -> Promise {
         Promise(channelId: "D1", ts: ts, teamId: "T", to: "Harold Sipe", text: "I'll check QL-1937 after lunch",
-                title: "Check QL-1937", made: now.addingTimeInterval(-3_600), due: now.addingTimeInterval(hours * 3_600),
+                title: "Check QL-1937", made: now.addingTimeInterval(-madeHoursAgo * 3_600), due: now.addingTimeInterval(hours * 3_600),
                 duePhrase: "after lunch", status: status, nudged: nudged)
     }
 
-    @Test func openPromisesJoinThePlanSoonestFirst() {
+    @Test func openItemsJoinThePlanNewestFirst() {
+        // An instruction from a minute ago goes on top of a days-old overdue one.
         let plan = Planner.build(github: GitHubSnapshot(viewer: "me"), myIssues: [], linkedIssues: [:],
-                                 promises: [promise("3", dueIn: 30), promise("1", dueIn: 2), promise("2", dueIn: -1),
+                                 promises: [promise("3", dueIn: 30, madeHoursAgo: 5), promise("1", dueIn: 2, madeHoursAgo: 0.02),
+                                            promise("2", dueIn: -1, madeHoursAgo: 72),
                                             promise("4", dueIn: 1, status: .kept), promise("5", dueIn: 100)],
                                  now: now)
-        #expect(plan.promises.map { $0.promise?.ts } == ["2", "1", "3"])   // kept and far-off ones stay out
-        #expect(plan.promises.first?.id == "promise:D1:2")
+        #expect(plan.promises.map { $0.promise?.ts } == ["1", "3", "2"])   // kept and far-off ones stay out
+        #expect(plan.promises.first?.id == "promise:D1:1")
         let a = plan.attention(now: now)
         let group = a.groups.first { $0.kind == .promises }
         #expect(group?.count == 2 || group?.count == 3)   // overdue + due today (depends on the clock's day)
