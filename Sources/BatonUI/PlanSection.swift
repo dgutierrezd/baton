@@ -21,21 +21,47 @@ struct PlanSection: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if !collapsed {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(spec.groups) { group in
-                        if let title = group.title {
-                            GroupLabel(title: title, count: group.items.count)
-                                .transition(.planRow(reduceMotion: reduceMotion))
-                        }
-                        ForEach(group.items) { item in
-                            PlanRow(item: item, state: state, actions: actions, isSelected: item.id == selection,
-                                    requestMerge: requestMerge, exit: state.leaving[item.id])
-                                .id(item.id)
-                                .transition(.planRow(reduceMotion: reduceMotion))
-                        }
+                Group {
+                    if spec.items.count > Self.maxVisibleRows && !staticList {
+                        // Long sections scroll inside themselves, so one busy section can't make the popover huge.
+                        ScrollView { rows.padding(.bottom, Self.fade) }
+                            .scrollIndicators(.automatic)
+                            .frame(height: Self.scrollHeight)
+                            // A soft fade at the bottom edge says "more below"; the padding above lets the last
+                            // row scroll clear of it.
+                            .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                                         .init(color: .black, location: 1 - Self.fade / Self.scrollHeight),
+                                                         .init(color: .black.opacity(0.15), location: 1)],
+                                                 startPoint: .top, endPoint: .bottom))
+                    } else {
+                        rows
                     }
                 }
                 .transition(.planRow(reduceMotion: reduceMotion))
+            }
+        }
+    }
+
+    /// Most rows a section shows at once; past that it scrolls.
+    static let maxVisibleRows = 5
+    /// About five rows, with half of the sixth peeking out so it reads as "more below".
+    static let scrollHeight: CGFloat = 5.5 * 45
+    static let fade: CGFloat = 22
+    @Environment(\.planViewStaticList) private var staticList
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(spec.groups) { group in
+                if let title = group.title {
+                    GroupLabel(title: title, count: group.items.count)
+                        .transition(.planRow(reduceMotion: reduceMotion))
+                }
+                ForEach(group.items) { item in
+                    PlanRow(item: item, state: state, actions: actions, isSelected: item.id == selection,
+                            requestMerge: requestMerge, exit: state.leaving[item.id])
+                        .id(item.id)
+                        .transition(.planRow(reduceMotion: reduceMotion))
+                }
             }
         }
     }
