@@ -234,6 +234,9 @@ public enum PromiseDetector {
                                        options: .regularExpression) != nil }
         }
 
+        // A clock time wins: "a las 11", "at 3pm", "11:30", "mañana a las 9".
+        if let (date, words) = clockTime(in: s, sentAt: sentAt, calendar: calendar) { return (date, words) }
+
         // "in 20 minutes", "en 2 horas", "in an hour"
         if let m = s.range(of: #"(?:in|en) (\d+|an?|una?) ?(min(?:ute)?s?|minutos?|h(?:ou)?rs?|hours?|horas?)"#, options: .regularExpression) {
             let match = String(s[m])
@@ -278,6 +281,123 @@ public enum PromiseDetector {
         // No time named: a few hours, within the workday; late in the day it's tomorrow midday.
         let guess = sentAt.addingTimeInterval(defaultDelay)
         return (guess > at(endOfDay + 1) ? at(12, daysAfter: 1) : guess, "")
+    }
+
+    /// "a las 11", "para las 3", "at 3pm", "@ 11:30", "11am", "15:00" → that time; on the day named ("mañana",
+    /// "tomorrow", a weekday) or else the day it was said (the next day if that time has already passed). Without
+    /// am/pm, 1–6 means afternoon (work hours).
+    static func clockTime(in s: String, sentAt: Date, calendar: Calendar) -> (Date, String)? {
+        let patterns = [#"(?:a las|a la|para las|at|@)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\d%])"#,
+                        #"(?<![\d:.,$#-])(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)(?![\p{L}])"#,
+                        #"(?<![\d:.,$#-])(\d{1,2}):(\d{2})(?![\d%])"#]
+        for pattern in patterns {
+            guard let re = try? NSRegularExpression(pattern: pattern),
+                  let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+                  let whole = Range(m.range, in: s), let hourRange = Range(m.range(at: 1), in: s),
+                  var hour = Int(s[hourRange]), hour <= 23 else { continue }
+            let minute = Range(m.range(at: 2), in: s).flatMap { Int(s[$0]) } ?? 0
+            let meridiem = m.numberOfRanges > 3 ? Range(m.range(at: 3), in: s).map { String(s[$0]) } : nil
+            if let mer = meridiem { if mer.hasPrefix("p") && hour < 12 { hour += 12 } else if mer.hasPrefix("a") && hour == 12 { hour = 0 } }
+            else if hour >= 1 && hour <= 6 { hour += 12 }
+            guard minute < 60 else { continue }
+            var dayOffset = 0
+            let dayWords: [(String, Int)] = [("tomorrow", 1), ("mañana", 1), ("pasado mañana", 2)]
+            for (w, d) in dayWords where s.range(of: #"(?<![\p{L}])"# + w + #"(?![\p{L}])"#, options: .regularExpression) != nil
+                && !s.contains("esta mañana") && !s.contains("en la mañana a las") { dayOffset = max(dayOffset, d) }
+            let weekdays: [([String], Int)] = [(["monday", "lunes"], 2), (["tuesday", "martes"], 3), (["wednesday", "miércoles", "miercoles"], 4),
+                                               (["thursday", "jueves"], 5), (["friday", "viernes"], 6)]
+            for (names, wd) in weekdays where names.contains(where: { s.range(of: #"(?<![\p{L}])"# + $0 + #"(?![\p{L}])"#, options: .regularExpression) != nil }) {
+                let ahead = (wd - calendar.component(.weekday, from: sentAt) + 7) % 7
+                dayOffset = ahead == 0 ? 7 : ahead
+            }
+            let day = calendar.date(byAdding: .day, value: dayOffset, to: calendar.startOfDay(for: sentAt)) ?? sentAt
+            guard var date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) else { continue }
+            if dayOffset == 0, date < sentAt.addingTimeInterval(-1_800) {
+                date = calendar.date(byAdding: .day, value: 1, to: date) ?? date
+            }
+            return (date, String(s[whole]).trimmingCharacters(in: .whitespaces))
+        }
+        return nil
+    }
+
+    // MARK: Conversations
+
+    /// One message in a conversation, for reading agreements in context.
+    public struct Line: Sendable, Equatable {
+        public let ts: String
+        public let user: String
+        public let text: String
+        public init(ts: String, user: String, text: String) { self.ts = ts; self.user = user; self.text = text }
+        public var date: Date { Date(timeIntervalSince1970: Double(ts) ?? 0) }
+    }
+
+    /// Something agreed in a back-and-forth: a proposal ("Reunámonos en 30 mins? y lo revisamos") that the other
+    /// person accepted ("Listo"), with the time settled anywhere in the exchange ("a las 11").
+    public struct Agreement: Sendable, Equatable {
+        /// The proposal's first message (the action item's id).
+        public let ts: String
+        public let proposer: String
+        /// The proposal in one line, its follow-up fragments included.
+        public let sentence: String
+        public let due: Date
+        public let phrase: String
+        /// The whole exchange, oldest first (for the on-device check).
+        public let lines: [Line]
+    }
+
+    /// Messages closer than this belong to the same exchange.
+    public static let exchangeGap: TimeInterval = 15 * 60
+
+    static let proposalCues = ["let's ", "lets ", "let us ", "shall we", "we'll ", "we will ", "we can ", "how about", "what about",
+                               "meet ", "meeting", "call ", "sync ", "catch up", "hop on", "jump on", "review it together",
+                               "reunámonos", "reunamonos", "nos reunimos", "nos vemos", "nos conectamos", "conectémonos",
+                               "conectemonos", "hablamos", "hablemos", "revisamos", "revisemos", "lo vemos", "lo miramos",
+                               "hagamos", "hacemos", "quedamos", "te parece", "le parece", "llamada", "llamamos", "videollamada"]
+    static let agreementCues = ["listo", "ok", "okay", "oki", "dale", "sí", "si", "perfecto", "de una", "va", "vale", "claro",
+                                "bueno", "hecho", "sure", "sounds good", "works for me", "deal", "perfect", "yes", "yep", "yeah",
+                                "great", "cool", "👍", "✅", "👌", ":+1:"]
+
+    /// Agreements in a conversation that involves `me`: a proposal (by anyone) accepted by someone else. Messages
+    /// more than `exchangeGap` apart start a new exchange.
+    public static func agreements(in lines: [Line], me: String, calendar: Calendar = .current) -> [Agreement] {
+        var windows: [[Line]] = []
+        for line in lines.sorted(by: { $0.ts < $1.ts }) {
+            if let last = windows.last?.last, line.date.timeIntervalSince(last.date) <= exchangeGap {
+                windows[windows.count - 1].append(line)
+            } else {
+                windows.append([line])
+            }
+        }
+        var out: [Agreement] = []
+        for window in windows where window.contains(where: { $0.user == me }) {
+            guard let i = window.firstIndex(where: { line in
+                let t = normalize(line.text)
+                return proposalCues.contains { t.contains($0) || t.hasPrefix($0.trimmingCharacters(in: .whitespaces)) }
+            }) else { continue }
+            let proposer = window[i].user
+            guard window[(i + 1)...].contains(where: { $0.user != proposer && isAgreement($0.text) }) else { continue }
+            // The proposal plus its author's quick follow-ups ("…si?" then "y lo revisamos").
+            var parts = [window[i].text]
+            for line in window[(i + 1)...] {
+                guard line.user == proposer, line.date.timeIntervalSince(window[i].date) < 180 else { break }
+                parts.append(line.text)
+            }
+            let exchange = window[i...].map { normalize($0.text) }.joined(separator: " · ")
+            let (due, phrase) = deadline(in: exchange, sentAt: window[i].date, calendar: calendar)
+            out.append(Agreement(ts: window[i].ts, proposer: proposer, sentence: clip(parts.joined(separator: " ")),
+                                 due: due, phrase: phrase, lines: Array(window[i...])))
+        }
+        return out
+    }
+
+    /// "Listo", "Dale!", "si, a las 11", "sounds good 👍": short, and says yes.
+    static func isAgreement(_ text: String) -> Bool {
+        let t = normalize(text)
+        guard t.split(whereSeparator: \.isWhitespace).count <= 8 else { return false }
+        return agreementCues.contains { cue in
+            t.range(of: (cue.first!.isLetter ? #"(?<![\p{L}])"# : "") + NSRegularExpression.escapedPattern(for: cue)
+                    + (cue.last!.isLetter ? #"(?![\p{L}])"# : ""), options: .regularExpression) != nil
+        }
     }
 
     // MARK: Text
@@ -342,6 +462,18 @@ public struct PromiseStore: Sendable {
 /// The on-device double check: is this really a promise to someone, and what's the short version? Optional: without
 /// Apple Intelligence the rules alone decide and the sentence is the title.
 public enum PromiseAI {
+    /// For an exchange that ended in a yes: what did the user agree to do or attend? `transcript` is "Name: text"
+    /// lines with the user as "You".
+    public static func exchangePrompt(_ transcript: String) -> AIPrompt {
+        AIPrompt(instructions: """
+            You read a short Slack exchange between the user ("You") and a teammate. If they agreed on something the \
+            user has to do or attend (a meeting, a call, a review, sending or checking something), answer with it as a \
+            short imperative of at most 7 words, in the exchange's language, built only from words in the exchange, \
+            with the person's name. If nothing was agreed, answer exactly NO. Example: "Reunámonos en 30 mins? y lo \
+            revisamos / ¿a las 11? / Sí / Listo" → "Reunión con Manuela para revisarlo".
+            """, prompt: "Exchange:\n\(transcript)", temperature: 0)
+    }
+
     /// For a teammate's message: are they asking the user to do something?
     public static func requestPrompt(_ sentence: String) -> AIPrompt {
         AIPrompt(instructions: """

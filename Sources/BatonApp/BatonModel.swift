@@ -368,8 +368,9 @@ final class BatonModel {
             //    from you after it anywhere in the conversation, and no reaction or thread reply from you?
             let direct = try await slack.directConversations()
             for c in direct { if let user = c.user { dmPartners[c.id] = user } }
-            /// Teammates' messages that may ask you to do something (action items), gathered on the way.
+            /// Teammates' messages that may ask you to do something, and whole DM exchanges (action items).
             var asks: [SlackMatch] = []
+            var exchanges: [(conversation: SlackConversation, messages: [SlackMessage])] = []
             for c in SlackRadar.recent(direct) {
                 let history = try await slack.history(channel: c.id, oldest: now.addingTimeInterval(-rules.lookBack))
                 var threads: [SlackMessage] = []
@@ -382,6 +383,7 @@ final class BatonModel {
                 }
                 asks += SlackRadar.asksForYou(in: history + threads, conversation: c, me: me.userId,
                                               since: now.addingTimeInterval(-PromiseDetector.lookBack))
+                exchanges.append((c, history + threads))
             }
 
             // 2. @-mentions in channels: did you react or reply in the thread after it?
@@ -410,7 +412,7 @@ final class BatonModel {
 
             // 3. Action items: what you said you'd do (your sent messages) and what teammates asked of you.
             if Pref.bool(Pref.promises, default: true) {
-                try await trackPromises(slack, me: me, asks: asks, now: now)
+                try await trackPromises(slack, me: me, asks: asks, exchanges: exchanges, now: now)
             }
         } catch SlackClient.Failure.rateLimited(let seconds) {
             slackRetryAfter = Date().addingTimeInterval(max(seconds, 30))   // keep the last results; try again later
@@ -438,12 +440,59 @@ final class BatonModel {
     /// Reads the messages you sent in the last few days: new commitments are added (each message is checked once,
     /// confirmed by the on-device model when it's available), and a later "done" / "listo" in the same conversation
     /// marks an open promise kept.
-    private func trackPromises(_ slack: SlackClient, me: SlackIdentity, asks: [SlackMatch], now: Date) async throws {
+    private func trackPromises(_ slack: SlackClient, me: SlackIdentity, asks: [SlackMatch],
+                               exchanges: [(conversation: SlackConversation, messages: [SlackMessage])], now: Date) async throws {
         let mine = try await slack.searchOwnMessages(of: me.userId, after: now.addingTimeInterval(-PromiseDetector.lookBack))
             .filter { $0.user == nil || $0.user == me.userId }
             .sorted { $0.ts < $1.ts }
         var data = promiseData
-        for m in mine {
+
+        // Whole exchanges first ("Reunámonos en 30 mins? / ¿a las 11? / Sí / Listo"): the context makes the action
+        // item. Their messages aren't read one by one afterwards. An exchange that's still going (last message under
+        // `exchangeGap` ago) is left for a later refresh, so a "yes" that's still coming isn't missed.
+        var covered = Set<String>()
+        let since = now.addingTimeInterval(-PromiseDetector.lookBack)
+        for (c, messages) in exchanges {
+            let lines = messages.filter { $0.isHuman && $0.date >= since && $0.user != nil }
+                .map { PromiseDetector.Line(ts: $0.ts, user: $0.user!, text: SlackRadar.snippet($0.text, names: slackNames, limit: 400)) }
+            let agreements = PromiseDetector.agreements(in: lines, me: me.userId)
+            for a in agreements {
+                let keys = a.lines.map { "\(c.id):\($0.ts)" }
+                covered.formUnion(keys)
+                let id = "\(c.id):\(a.ts)"
+                guard data.checked["exchange:\(id)"] == nil, !data.promises.contains(where: { $0.id == id }) else { continue }
+                var title: String?
+                if let model = ai?.model, model.availability.isAvailable {
+                    for user in Set(a.lines.map(\.user)) where user != me.userId && slackNames[user] == nil {
+                        if let name = try? await slack.userName(user) { slackNames[user] = name }
+                    }
+                    let transcript = a.lines.map { "\($0.user == me.userId ? "You" : slackNames[$0.user] ?? "Teammate"): \($0.text)" }
+                        .joined(separator: "\n")
+                    if let answer = try? await model.complete(PromiseAI.exchangePrompt(transcript)) {
+                        let verdict = PromiseAI.parse(answer, sentence: transcript)
+                        guard verdict.isPromise else {
+                            data.checked["exchange:\(id)"] = now
+                            continue
+                        }
+                        title = verdict.title
+                    }
+                }
+                data.checked["exchange:\(id)"] = now
+                data.promises.append(Promise(channelId: c.id, ts: a.ts, teamId: me.teamId,
+                                             to: await promiseRecipient(SlackMatch(channelId: c.id, place: c.isGroup ? .groupDM : .dm,
+                                                                                   ts: a.ts, threadTs: nil, user: nil, text: "",
+                                                                                   permalink: nil), slack: slack),
+                                             text: a.sentence, title: title,
+                                             askedBy: nil, made: SlackRadar.date(a.ts), due: a.due, duePhrase: a.phrase,
+                                             nudged: a.due <= now))
+            }
+            // A proposal still waiting for its yes: don't read those messages on their own yet.
+            if let last = lines.map(\.date).max(), now.timeIntervalSince(last) < PromiseDetector.exchangeGap {
+                covered.formUnion(lines.filter { now.timeIntervalSince($0.date) < PromiseDetector.exchangeGap }.map { "\(c.id):\($0.ts)" })
+            }
+        }
+
+        for m in mine where !covered.contains(m.key) {
             let sent = SlackRadar.date(m.ts)
             let text = SlackRadar.snippet(m.text, names: slackNames.merging([me.userId: "you"]) { $1 }, limit: 400)
             if PromiseDetector.looksDone(text) {
@@ -469,7 +518,7 @@ final class BatonModel {
                                          nudged: PromiseDetector.isPastDue(found, now: now), permalink: m.permalink))
         }
         // What teammates asked you (DMs, and mentions in channels and group DMs).
-        for m in asks.sorted(by: { $0.ts < $1.ts }) where data.checked[m.key] == nil {
+        for m in asks.sorted(by: { $0.ts < $1.ts }) where data.checked[m.key] == nil && !covered.contains(m.key) {
             data.checked[m.key] = now
             let sent = SlackRadar.date(m.ts)
             guard now.timeIntervalSince(sent) <= PromiseDetector.lookBack, let from = m.user,
@@ -877,7 +926,12 @@ final class BatonModel {
     /// The popover's and the Task window's actions (one mapping, so both confirm the same way).
     func planActions(openSettings: @escaping () -> Void, openTask: ((String) -> Void)?) -> PlanActions {
         var actions = PlanActions(
-            refresh: { Task { await self.refresh() } },
+            // The Refresh button also reads Slack right away (unanswered messages, action items), instead of
+            // waiting out the 5-minute Slack interval the timer keeps to; even if GitHub is failing.
+            refresh: {
+                Task { await self.refreshSlack(force: true) }
+                Task { await self.refresh() }
+            },
             merge: { self.merge($0) },
             loadTransitions: { self.loadTransitions($0) },
             move: { self.move($0, with: $1) },

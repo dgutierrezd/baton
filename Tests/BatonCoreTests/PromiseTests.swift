@@ -76,6 +76,49 @@ struct PromiseDetectorTests {
         #expect(p.party == "from Ana")
     }
 
+    private func line(_ user: String, _ hour: Int, _ minute: Int, _ text: String, sec second: Int = 0) -> PromiseDetector.Line {
+        let date = cal.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: hour, minute: minute, second: second))!
+        return PromiseDetector.Line(ts: String(format: "%.6f", date.timeIntervalSince1970), user: user, text: text)
+    }
+
+    @Test func readsAnAgreementAcrossMessages() throws {
+        // The real exchange: a proposal in two messages, a question, the time settled, and a "Listo".
+        let chat = [line("UME", 10, 32, "Reunamonos en 30 mins si?", sec: 1), line("UME", 10, 32, "y lo revisamos", sec: 5),
+                    line("UMANU", 10, 32, "Ósea a las 11?", sec: 20), line("UME", 10, 33, "Si, a las 11"),
+                    line("UMANU", 10, 33, "Listo", sec: 30)]
+        let found = PromiseDetector.agreements(in: chat, me: "UME", calendar: cal)
+        let a = try #require(found.first)
+        #expect(found.count == 1)
+        #expect(a.sentence == "Reunamonos en 30 mins si? y lo revisamos")
+        #expect(a.due == wed(11) && a.proposer == "UME" && a.lines.count == 5)
+    }
+
+    @Test func noAgreementWithoutAYesFromTheOtherPerson() {
+        let unanswered = [line("UME", 10, 0, "let's sync at 3pm?"), line("UME", 10, 1, "about the release")]
+        #expect(PromiseDetector.agreements(in: unanswered, me: "UME", calendar: cal).isEmpty)
+        let theirs = [line("UANA", 10, 0, "Hablamos mañana a las 9?"), line("UME", 10, 2, "dale 👍")]
+        #expect(PromiseDetector.agreements(in: theirs, me: "UME", calendar: cal).first?.due == on(26, 9))
+        // A yes 2 hours later is a different exchange.
+        let late = [line("UME", 10, 0, "let's review it together"), line("UANA", 12, 0, "ok")]
+        #expect(PromiseDetector.agreements(in: late, me: "UME", calendar: cal).isEmpty)
+        // Not your conversation.
+        let others = [line("UANA", 10, 0, "let's meet at 4"), line("ULEE", 10, 1, "sure")]
+        #expect(PromiseDetector.agreements(in: others, me: "UME", calendar: cal).isEmpty)
+    }
+
+    @Test func clockTimes() {
+        func t(_ s: String, at d: Date) -> Date? { PromiseDetector.clockTime(in: s, sentAt: d, calendar: cal)?.0 }
+        #expect(t("a las 11", at: wed(10)) == wed(11))
+        #expect(t("at 3pm", at: wed(10)) == wed(15))
+        #expect(t("at 3", at: wed(10)) == wed(15))            // work hours: afternoon
+        #expect(t("11:30", at: wed(10)) == wed(11, 30))
+        #expect(t("mañana a las 9", at: wed(10)) == on(26, 9))
+        #expect(t("a las 9", at: wed(16)) == on(26, 9))       // already passed today: tomorrow
+        #expect(t("el lunes a las 10am", at: wed(10)) == on(30, 10))
+        #expect(t("we have 3 bugs", at: wed(10)) == nil)
+        #expect(t("$1,240.50", at: wed(10)) == nil)
+    }
+
     @Test func noTimeNamedMeansAFewHoursOrTomorrowMidday() {
         #expect(find("let me check", at: wed(10))?.due == wed(14))
         #expect(find("let me check", at: wed(16))?.due == on(26, 12))   // late in the day
